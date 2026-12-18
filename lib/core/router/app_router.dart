@@ -134,8 +134,8 @@ GoRouter appRouter(Ref<GoRouter> ref) {
         path: '/complaint/:id',
         builder: (BuildContext context, GoRouterState state) =>
             ComplaintDetailScreen(
-              complaintId: state.pathParameters['id']!,
-            ),
+          complaintId: state.pathParameters['id']!,
+        ),
       ),
       // Owner Complaint Management routes
       GoRoute(
@@ -146,15 +146,15 @@ GoRouter appRouter(Ref<GoRouter> ref) {
         path: '/owner/complaints/:id',
         builder: (BuildContext context, GoRouterState state) =>
             OwnerComplaintDetailScreen(
-              complaintId: state.pathParameters['id']!,
-            ),
+          complaintId: state.pathParameters['id']!,
+        ),
       ),
       GoRoute(
         path: '/owner/claims/:id',
         builder: (BuildContext context, GoRouterState state) =>
             AdminWarrantyClaimDetailScreen(
-              claimId: state.pathParameters['id']!,
-            ),
+          claimId: state.pathParameters['id']!,
+        ),
       ),
       GoRoute(
         path: AppRoutes.ownerPrintLabels,
@@ -177,12 +177,12 @@ GoRouter appRouter(Ref<GoRouter> ref) {
       // navigation stack, so switching tabs does not lose a scroll position or
       // a half-read dealer record.
       StatefulShellRoute.indexedStack(
-        builder:
-            (
-              BuildContext context,
-              GoRouterState state,
-              StatefulNavigationShell navigationShell,
-            ) => OwnerShell(navigationShell: navigationShell),
+        builder: (
+          BuildContext context,
+          GoRouterState state,
+          StatefulNavigationShell navigationShell,
+        ) =>
+            OwnerShell(navigationShell: navigationShell),
         branches: <StatefulShellBranch>[
           StatefulShellBranch(
             routes: <RouteBase>[
@@ -206,15 +206,15 @@ GoRouter appRouter(Ref<GoRouter> ref) {
                     path: ':productId',
                     builder: (BuildContext context, GoRouterState state) =>
                         ProductDetailScreen(
-                          productId: state.pathParameters['productId']!,
-                        ),
+                      productId: state.pathParameters['productId']!,
+                    ),
                     routes: <RouteBase>[
                       GoRoute(
                         path: 'edit',
                         builder: (BuildContext context, GoRouterState state) =>
                             ProductFormScreen(
-                              productId: state.pathParameters['productId'],
-                            ),
+                          productId: state.pathParameters['productId'],
+                        ),
                       ),
                     ],
                   ),
@@ -239,8 +239,8 @@ GoRouter appRouter(Ref<GoRouter> ref) {
                     path: ':userId',
                     builder: (BuildContext context, GoRouterState state) =>
                         DealerDetailScreen(
-                          userId: state.pathParameters['userId']!,
-                        ),
+                      userId: state.pathParameters['userId']!,
+                    ),
                   ),
                 ],
               ),
@@ -283,15 +283,15 @@ GoRouter appRouter(Ref<GoRouter> ref) {
         path: AppRoutes.productRegistration,
         builder: (BuildContext context, GoRouterState state) =>
             ProductRegistrationScreen(
-              initialSerial: state.uri.queryParameters['serialNumber'],
-            ),
+          initialSerial: state.uri.queryParameters['serialNumber'],
+        ),
       ),
       GoRoute(
         path: AppRoutes.warrantyClaim,
         builder: (BuildContext context, GoRouterState state) =>
             WarrantyClaimScreen(
-              initialSerial: state.uri.queryParameters['serialNumber'],
-            ),
+          initialSerial: state.uri.queryParameters['serialNumber'],
+        ),
       ),
       GoRoute(
         path: AppRoutes.userRegistrations,
@@ -335,12 +335,12 @@ GoRouter appRouter(Ref<GoRouter> ref) {
 /// at rather than to a fresh camera.
 StatefulShellRoute _dealerShell(DealerExperience experience) {
   return StatefulShellRoute.indexedStack(
-    builder:
-        (
-          BuildContext context,
-          GoRouterState state,
-          StatefulNavigationShell navigationShell,
-        ) => DealerShell(navigationShell: navigationShell),
+    builder: (
+      BuildContext context,
+      GoRouterState state,
+      StatefulNavigationShell navigationShell,
+    ) =>
+        DealerShell(navigationShell: navigationShell),
     branches: <StatefulShellBranch>[
       StatefulShellBranch(
         routes: <RouteBase>[
@@ -391,17 +391,17 @@ StatefulShellRoute _dealerShell(DealerExperience experience) {
 /// navigation bar. A dealer who scanned a label is looking at one product, and
 /// the tab bar is not what they need next.
 GoRoute _dealerProductRoute(DealerExperience experience) => GoRoute(
-  // The pattern comes from the same function that builds real paths, with the
-  // parameter name standing in for a code. Writing the literal out by hand
-  // beside a builder that emits it states one fact twice, and the two halves
-  // drift.
-  path: experience.productRoute(':code'),
-  builder: (BuildContext context, GoRouterState state) =>
-      DealerProductDetailScreen(
+      // Encode values only when creating a concrete route. GoRouter needs
+      // the literal :code placeholder in the path pattern.
+      path: experience.role == UserRole.wholesaler
+          ? '/wholesaler/product/:code'
+          : '/retailer/product/:code',
+      builder: (BuildContext context, GoRouterState state) =>
+          DealerProductDetailScreen(
         productCode: state.pathParameters['code']!,
         experience: experience,
       ),
-);
+    );
 
 String? _redirect(Ref<GoRouter> ref, Uri uri) {
   final session = ref.read(sessionControllerProvider);
@@ -423,10 +423,11 @@ String? _redirect(Ref<GoRouter> ref, Uri uri) {
     // Hold on the splash screen until the restored session has resolved, so no
     // screen belonging to the wrong role is ever shown, even briefly.
     loading: () => path == AppRoutes.splash ? null : AppRoutes.splash,
-    error: (Object _, StackTrace __) => _redirectForSignedOut(uri),
+    error: (Object _, StackTrace __) =>
+        path == AppRoutes.splash ? null : AppRoutes.splash,
     data: (SessionState sessionState) => switch (sessionState) {
       SessionSignedOut() => _redirectForSignedOut(uri),
-      SessionSignedIn(:final profile) => _redirectForProfile(profile, uri),
+      SessionSignedIn(:final profile) => redirectForProfile(profile, uri),
     },
   );
 }
@@ -442,7 +443,9 @@ String? _redirectForSignedOut(Uri uri) {
   return AppRoutes.login;
 }
 
-String? _redirectForProfile(Profile profile, Uri uri) {
+/// Routes a resolved account, including a return from sign-in.
+@visibleForTesting
+String? redirectForProfile(Profile profile, Uri uri) {
   final fromParam = uri.queryParameters['from'];
 
   // Two values, not one. `area` is everything this role may reach; `landing`
@@ -454,23 +457,22 @@ String? _redirectForProfile(Profile profile, Uri uri) {
   final (String area, String landing) = switch (profile.role) {
     UserRole.owner => (AppRoutes.owner, AppRoutes.owner),
     UserRole.wholesaler => (
-      AppRoutes.wholesaler,
-      AppRoutes.wholesalerCatalogue,
-    ),
+        AppRoutes.wholesaler,
+        AppRoutes.wholesalerCatalogue,
+      ),
     UserRole.retailer => (
-      AppRoutes.retailer,
-      AppRoutes.retailerCatalogue,
-    ),
+        AppRoutes.retailer,
+        AppRoutes.retailerCatalogue,
+      ),
   };
 
-  final isDealer = profile.role == UserRole.wholesaler || profile.role == UserRole.retailer;
+  final isDealer =
+      profile.role == UserRole.wholesaler || profile.role == UserRole.retailer;
 
   // Account approval & status redirection
   switch (profile.status) {
     case AccountStatus.pending:
-      if (profile.role == UserRole.wholesaler) {
-        return uri.path == AppRoutes.pending ? null : AppRoutes.pending;
-      }
+      return uri.path == AppRoutes.pending ? null : AppRoutes.pending;
     case AccountStatus.rejected:
       return uri.path == AppRoutes.rejected ? null : AppRoutes.rejected;
     case AccountStatus.suspended:
@@ -479,18 +481,17 @@ String? _redirectForProfile(Profile profile, Uri uri) {
       break;
   }
 
-  // If user is on an account status route but is now approved or auto-passing (Owner/Retailer), send to landing.
+  // If user is on an account status route but is now approved, send to landing.
   if (uri.path == AppRoutes.pending ||
       uri.path == AppRoutes.rejected ||
       uri.path == AppRoutes.suspended) {
     return landing;
   }
 
-
   // Product Registration is disabled for Retailer.
   if (profile.role == UserRole.retailer &&
       (uri.path == AppRoutes.productRegistration ||
-       uri.path == AppRoutes.serialScanRegister)) {
+          uri.path == AppRoutes.serialScanRegister)) {
     return landing;
   }
 
@@ -503,41 +504,40 @@ String? _redirectForProfile(Profile profile, Uri uri) {
     return landing;
   }
 
-  // If logging in from a return route ('from' query parameter), redirect back to it if valid for role.
-  if (fromParam != null && fromParam.isNotEmpty) {
-    final fromUri = Uri.parse(fromParam);
-    if (fromUri.path == landing ||
-        fromUri.path.startsWith('$area/') ||
-        fromUri.path.startsWith('/wholesaler/product/') ||
-        fromUri.path.startsWith('/retailer/product/') ||
-        fromUri.path == AppRoutes.complaints ||
-        fromUri.path.startsWith('/complaint') ||
-        fromUri.path.startsWith('/unit') ||
-        fromUri.path == AppRoutes.productRegistration ||
-        fromUri.path == AppRoutes.warrantyClaim ||
-        fromUri.path == AppRoutes.userRegistrations ||
-        fromUri.path == AppRoutes.userClaims) {
-      return fromParam;
+  // Never interpret a nested, absolute or malformed return URL as a route.
+  // Take guest product links into the signed-in dealer's own price view.
+  if (uri.path == AppRoutes.login || uri.path == AppRoutes.signup) {
+    final from = fromParam == null ? null : Uri.tryParse(fromParam);
+    if (from != null &&
+        !from.hasScheme &&
+        !from.hasAuthority &&
+        !from.queryParameters.containsKey('from') &&
+        from.path.startsWith('/')) {
+      final parts = from.pathSegments;
+      if (isDealer &&
+          parts.length == 3 &&
+          (parts.first == 'wholesaler' || parts.first == 'retailer') &&
+          parts[1] == 'product' &&
+          parts.last.isNotEmpty) {
+        final path = profile.role == UserRole.retailer
+            ? AppRoutes.retailerProduct(parts.last)
+            : AppRoutes.wholesalerProduct(parts.last);
+        return from.queryParameters['autoEnquire'] == 'true'
+            ? '$path?autoEnquire=true'
+            : path;
+      }
+      if (from.path == AppRoutes.complaints) return AppRoutes.complaints;
     }
   }
 
-  // A prefix match on the area, not equality on the landing route: every area
-  // has nested routes such as /owner/products/<id>/edit, and equality would
-  // bounce the user back to the tab root on every push. The bare area path
-  // itself is not a destination, so it falls through to the landing route.
   if (uri.path == landing ||
       uri.path.startsWith('$area/') ||
-      uri.path.startsWith('/wholesaler/product/') ||
-      uri.path.startsWith('/retailer/product/') ||
       uri.path == AppRoutes.complaints ||
-      uri.path.startsWith('/complaint') ||
-      uri.path.startsWith('/unit') ||
-      uri.path == AppRoutes.productRegistration ||
+      uri.path.startsWith('/complaint/') ||
+      uri.path.startsWith('/unit/') ||
       uri.path == AppRoutes.warrantyClaim ||
       uri.path == AppRoutes.userRegistrations ||
       uri.path == AppRoutes.userClaims ||
-      uri.path.startsWith('/owner/claims/') ||
-      uri.path.startsWith('/owner/complaints/') ||
       uri.path == AppRoutes.serialScanRegister ||
       uri.path == AppRoutes.serialScanClaim) {
     return null;

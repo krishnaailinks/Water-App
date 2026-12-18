@@ -103,7 +103,7 @@ android {
             dimension = "env"
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
-            resValue("string", "app_name", "Maruti Water Dev")
+            resValue("string", "app_name", "Maruti Water Test")
         }
         create("prod") {
             dimension = "env"
@@ -155,6 +155,12 @@ kotlin {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // mobile_scanner 5.2.3 bundles a 4 KB-aligned arm64 decoder in 17.2.
+    // Keep scanning offline and support devices with 16 KB memory pages.
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // The CameraX 1.3.3 image processor is also limited to 4 KB.
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
 }
 
 // Only configure the flavour actually being built.

@@ -1619,119 +1619,118 @@ class AppLocalizationsGu extends AppLocalizations {
   String get scanManualFieldLabel => 'પ્રોડક્ટ કોડ';
 
   @override
-  String get complaintsTitle => 'Complaints & Support';
+  String get complaintsTitle => 'ફરિયાદો અને સહાય';
 
   @override
   String get complaintsSubtitle =>
-      'Track and submit issues or service requests';
+      'ફરિયાદ કે સર્વિસની વિનંતી નોંધાવો અને તેની સ્થિતિ જુઓ';
 
   @override
-  String get complaintNewButton => 'New Complaint';
+  String get complaintNewButton => 'નવી ફરિયાદ';
 
   @override
-  String get complaintFieldSubject => 'Subject / Title';
+  String get complaintFieldSubject => 'વિષય';
 
   @override
-  String get complaintFieldCategory => 'Category';
+  String get complaintFieldCategory => 'ફરિયાદનો પ્રકાર';
 
   @override
-  String get complaintFieldProduct => 'Related Product (Optional)';
+  String get complaintFieldProduct => 'સંબંધિત પ્રોડક્ટ (વૈકલ્પિક)';
 
   @override
-  String get complaintFieldReference => 'Order / Invoice Reference (Optional)';
+  String get complaintFieldReference => 'ઓર્ડર કે ઇન્વોઇસ નંબર (વૈકલ્પિક)';
 
   @override
-  String get complaintFieldPriority => 'Priority';
+  String get complaintFieldPriority => 'અગ્રતા';
 
   @override
-  String get complaintFieldDescription => 'Description';
+  String get complaintFieldDescription => 'વિગત';
 
   @override
-  String get complaintFieldAttachments => 'Attachments / Photos';
+  String get complaintFieldAttachments => 'જોડેલી ફાઇલો અને ફોટા';
 
   @override
-  String get complaintAddPhoto => 'Add Photo';
+  String get complaintAddPhoto => 'ફોટો ઉમેરો';
 
   @override
-  String get complaintSubmitButton => 'Submit Complaint';
+  String get complaintSubmitButton => 'ફરિયાદ નોંધાવો';
 
   @override
-  String get complaintSubmittedTitle => 'Complaint Submitted';
+  String get complaintSubmittedTitle => 'ફરિયાદ નોંધાઈ';
 
   @override
   String complaintSubmittedBody(String ticketNumber) {
-    return 'Your complaint has been logged under ticket number $ticketNumber.';
+    return 'તમારી ફરિયાદનો ટિકિટ નંબર $ticketNumber છે.';
   }
 
   @override
-  String get complaintEmptyTitle => 'No Complaints Found';
+  String get complaintEmptyTitle => 'કોઈ ફરિયાદ મળી નથી';
 
   @override
-  String get complaintEmptyBody => 'You have not submitted any complaints yet.';
+  String get complaintEmptyBody => 'તમે હજી કોઈ ફરિયાદ નોંધાવી નથી.';
 
   @override
-  String get complaintCategoryProductIssue => 'Product Issue';
+  String get complaintCategoryProductIssue => 'પ્રોડક્ટમાં ખામી';
 
   @override
-  String get complaintCategoryInstallationIssue => 'Installation Issue';
+  String get complaintCategoryInstallationIssue => 'ઇન્સ્ટોલેશનની સમસ્યા';
 
   @override
-  String get complaintCategoryWarrantyIssue => 'Warranty Issue';
+  String get complaintCategoryWarrantyIssue => 'વોરંટીની સમસ્યા';
 
   @override
-  String get complaintCategoryDeliveryIssue => 'Delivery Issue';
+  String get complaintCategoryDeliveryIssue => 'ડિલિવરીની સમસ્યા';
 
   @override
-  String get complaintCategoryBillingIssue => 'Billing Issue';
+  String get complaintCategoryBillingIssue => 'બિલની સમસ્યા';
 
   @override
-  String get complaintCategoryTechnicalIssue => 'Technical Issue';
+  String get complaintCategoryTechnicalIssue => 'ટેક્નિકલ સમસ્યા';
 
   @override
-  String get complaintCategoryOther => 'Other';
+  String get complaintCategoryOther => 'અન્ય';
 
   @override
-  String get complaintPriorityLow => 'Low';
+  String get complaintPriorityLow => 'ઓછી';
 
   @override
-  String get complaintPriorityMedium => 'Medium';
+  String get complaintPriorityMedium => 'મધ્યમ';
 
   @override
-  String get complaintPriorityHigh => 'High';
+  String get complaintPriorityHigh => 'ઉચ્ચ';
 
   @override
-  String get complaintPriorityUrgent => 'Urgent';
+  String get complaintPriorityUrgent => 'તાત્કાલિક';
 
   @override
-  String get complaintStatusOpen => 'Open';
+  String get complaintStatusOpen => 'ખુલ્લી';
 
   @override
-  String get complaintStatusInProgress => 'In Progress';
+  String get complaintStatusInProgress => 'કાર્યવાહી ચાલુ છે';
 
   @override
-  String get complaintStatusResolved => 'Resolved';
+  String get complaintStatusResolved => 'ઉકેલાઈ';
 
   @override
-  String get complaintStatusClosed => 'Closed';
+  String get complaintStatusClosed => 'બંધ';
 
   @override
-  String get complaintMessagesHeader => 'Updates & Messages';
+  String get complaintMessagesHeader => 'અપડેટ અને સંદેશા';
 
   @override
-  String get complaintAddMessageHint => 'Type a message or response...';
+  String get complaintAddMessageHint => 'સંદેશ કે જવાબ લખો…';
 
   @override
-  String get complaintSendButton => 'Send';
+  String get complaintSendButton => 'મોકલો';
 
   @override
-  String get complaintInternalNoteLabel => 'Internal Admin Note (Owner only)';
+  String get complaintInternalNoteLabel => 'આંતરિક નોંધ (ફક્ત માલિક માટે)';
 
   @override
-  String get ownerComplaintsTitle => 'Complaint Management';
+  String get ownerComplaintsTitle => 'ફરિયાદોનું સંચાલન';
 
   @override
-  String get ownerComplaintsSubtitle =>
-      'Manage dealer service tickets and responses';
+  String get ownerComplaintsSubtitle => 'ડીલરોની સર્વિસ ટિકિટ જુઓ અને જવાબ આપો';
 
   @override
   String get unitDetailsTitle => 'પ્રોડક્ટ યુનિટ વિગત';

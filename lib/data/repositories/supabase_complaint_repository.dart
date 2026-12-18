@@ -14,6 +14,7 @@ import '../../domain/enums/complaint_status.dart';
 import '../../domain/models/complaint.dart';
 import '../../domain/models/complaint_attachment.dart';
 import '../../domain/models/complaint_message.dart';
+import '../../domain/models/profile.dart';
 import '../../domain/repositories/complaint_repository.dart';
 import '../supabase/supabase_providers.dart';
 
@@ -29,7 +30,7 @@ class SupabaseComplaintRepository implements ComplaintRepository {
   static const String _tableComplaints = 'complaints';
   static const String _tableMessages = 'complaint_messages';
   static const String _tableAttachments = 'complaint_attachments';
-  static const String _bucketAttachments = 'complaint_attachments';
+  static const String _bucketAttachments = 'complaint-attachments';
 
   @override
   Future<Result<List<Complaint>>> fetchUserComplaints() async {
@@ -80,12 +81,25 @@ class SupabaseComplaintRepository implements ComplaintRepository {
       if (category != null) {
         query = query.eq('category', category.value);
       }
-      if (searchQuery != null && searchQuery.trim().isNotEmpty) {
+      final List<Map<String, dynamic>> rows;
+      if (searchQuery == null || searchQuery.trim().isEmpty) {
+        rows = await query.order('created_at', ascending: false);
+      } else {
         final term = '%${searchQuery.trim()}%';
-        query = query.or('ticket_number.ilike.$term,subject.ilike.$term,reference_number.ilike.$term');
+        final fields = 'ticket_number.ilike.$term,subject.ilike.$term,description.ilike.$term';
+        Future<List<Map<String, dynamic>>> search() async {
+          try {
+            return await query.or('$fields,reference_number.ilike.$term')
+                .order('created_at', ascending: false);
+          } on PostgrestException catch (error) {
+            if (error.code != '42703' || !error.message.contains('reference_number')) {
+              rethrow;
+            }
+            return await query.or(fields).order('created_at', ascending: false);
+          }
+        }
+        rows = await search();
       }
-
-      final rows = await query.order('created_at', ascending: false);
       final complaints = rows.map((r) => _parseComplaint(r)).toList();
       return Success<List<Complaint>>(complaints);
     } on Object catch (error, stackTrace) {
@@ -108,10 +122,7 @@ class SupabaseComplaintRepository implements ComplaintRepository {
 
       final messagesRows = await _client
           .from(_tableMessages)
-          .select('''
-            *,
-            sender_profile:profiles(*)
-          ''')
+          .select()
           .eq('complaint_id', complaintId)
           .order('created_at', ascending: true);
 
@@ -121,13 +132,23 @@ class SupabaseComplaintRepository implements ComplaintRepository {
           .eq('complaint_id', complaintId)
           .order('created_at', ascending: true);
 
-      final messages = messagesRows.map((m) {
-        final profileJson = m['sender_profile'] as Map<String, dynamic>?;
-        return ComplaintMessage.fromJson({
-          ...m,
-          if (profileJson != null) 'sender_profile': profileJson,
-        });
-      }).toList();
+      // sender_id references auth.users. There is no direct PostgREST
+      // relationship to profiles. Use only the profiles visible under RLS.
+      final senderIds = messagesRows.map((m) => m['sender_id'] as String).toSet();
+      final senders = <String, Profile>{};
+      if (senderIds.isNotEmpty) {
+        final profiles = await _client
+            .from('profiles')
+            .select()
+            .inFilter('id', senderIds.toList());
+        for (final profile in profiles) {
+          senders[profile['id'] as String] = Profile.fromJson(profile);
+        }
+      }
+      final messages = messagesRows
+          .map((m) => ComplaintMessage.fromJson(m)
+              .copyWith(senderProfile: senders[m['sender_id']]))
+          .toList();
 
       final attachments = attachmentsRows
           .map((a) => ComplaintAttachment.fromJson(a))
@@ -163,32 +184,38 @@ class SupabaseComplaintRepository implements ComplaintRepository {
         );
       }
 
-      final inserted = await _client
-          .from(_tableComplaints)
-          .insert({
-            'user_id': userId,
-            'subject': subject,
-            'category': category.value,
-            'description': description,
-            'priority': priority.value,
-            if (productId != null && productId.isNotEmpty) 'product_id': productId,
-            if (unitId != null && unitId.isNotEmpty) 'unit_id': unitId,
-            if (referenceNumber != null && referenceNumber.isNotEmpty)
-              'reference_number': referenceNumber,
-          })
-          .select()
+      final profile = await _client
+          .from('profiles')
+          .select('phone')
+          .eq('id', userId)
           .single();
-
+      final ticket = <String, dynamic>{
+        'user_id': userId,
+        'contact_phone': profile['phone'],
+        'subject': subject,
+        'category': category.value,
+        'description': description,
+        'priority': priority.value,
+        if (productId != null && productId.isNotEmpty) 'product_id': productId,
+        if (unitId != null && unitId.isNotEmpty) 'unit_id': unitId,
+        if (referenceNumber != null && referenceNumber.isNotEmpty)
+          'reference_number': referenceNumber,
+      };
+      final inserted = await _insertTicket(ticket);
       final complaintId = inserted['id'] as String;
 
       // Upload attachments if provided
       if (attachmentFiles != null && attachmentFiles.isNotEmpty) {
-        for (final file in attachmentFiles) {
-          final storagePath = '$complaintId/${file.fileName}';
+        for (final (index, file) in attachmentFiles.indexed) {
+          // A ticket has its own folder. The slot prevents duplicate filenames
+          // from overwriting each other or changing the storage path.
+          final extension = RegExp(r'\.[a-zA-Z0-9]{1,8}$')
+              .firstMatch(file.fileName)?.group(0)?.toLowerCase() ?? '';
+          final storagePath = '$complaintId/photo-$index$extension';
           await _client.storage.from(_bucketAttachments).uploadBinary(
                 storagePath,
                 file.bytes,
-                fileOptions: const FileOptions(upsert: true),
+                fileOptions: const FileOptions(upsert: false),
               );
 
           await _client.from(_tableAttachments).insert({
@@ -200,9 +227,33 @@ class SupabaseComplaintRepository implements ComplaintRepository {
         }
       }
 
-      return getComplaintById(complaintId);
+      // The form needs the ticket number. A second, unrelated read failure
+      // after a successful insert must not prompt a duplicate submission.
+      return Success<Complaint>(_parseComplaint(inserted));
     } on Object catch (error, stackTrace) {
       return ResultFailure<Complaint>(_map(error, stackTrace));
+    }
+  }
+
+  // Preserve dedicated fields on servers that support them. When the bundled
+  // schema lacks either field, retain the information in the description.
+  // Retry only if PostgREST rejected a column before executing the insert.
+  Future<Map<String, dynamic>> _insertTicket(Map<String, dynamic> ticket) async {
+    while (true) {
+      try {
+        return await _client.from(_tableComplaints).insert(ticket).select().single();
+      } on PostgrestException catch (error) {
+        if (error.code != 'PGRST204') rethrow;
+        final missing = const ['unit_id', 'reference_number', 'contact_phone']
+            .where((key) => ticket.containsKey(key) && error.message.contains("'$key'"))
+            .firstOrNull;
+        if (missing == null) rethrow;
+        final value = ticket.remove(missing);
+        if (missing != 'contact_phone') {
+          final label = missing == 'unit_id' ? 'Unit' : 'Reference';
+          ticket['description'] = "${ticket['description']}\n$label: $value";
+        }
+      }
     }
   }
 
@@ -231,7 +282,7 @@ class SupabaseComplaintRepository implements ComplaintRepository {
           .update(updates)
           .eq('id', complaintId);
 
-      return getComplaintById(complaintId);
+      return await getComplaintById(complaintId);
     } on Object catch (error, stackTrace) {
       return ResultFailure<Complaint>(_map(error, stackTrace));
     }
@@ -259,19 +310,10 @@ class SupabaseComplaintRepository implements ComplaintRepository {
             'message': message,
             'is_internal': isInternal,
           })
-          .select('''
-            *,
-            sender_profile:profiles(*)
-          ''')
+          .select()
           .single();
 
-      final profileJson = row['sender_profile'] as Map<String, dynamic>?;
-      final msg = ComplaintMessage.fromJson({
-        ...row,
-        if (profileJson != null) 'sender_profile': profileJson,
-      });
-
-      return Success<ComplaintMessage>(msg);
+      return Success<ComplaintMessage>(ComplaintMessage.fromJson(row));
     } on Object catch (error, stackTrace) {
       return ResultFailure<ComplaintMessage>(_map(error, stackTrace));
     }

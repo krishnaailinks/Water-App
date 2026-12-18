@@ -3,16 +3,17 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../../../../core/errors/failure_presentation.dart';
 import '../../../../core/extensions/build_context_x.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
+import '../../../../core/utils/app_logger.dart';
 import '../../../../core/utils/validators.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../core/widgets/app_text_field.dart';
+import '../../../../core/widgets/photo_picker.dart';
 import '../../../../data/repositories/supabase_catalog_repository.dart';
 import '../../../../domain/enums/complaint_category.dart';
 import '../../../../domain/enums/complaint_priority.dart';
@@ -49,6 +50,10 @@ class _CreateComplaintScreenState extends ConsumerState<CreateComplaintScreen> {
   ComplaintPriority _priority = ComplaintPriority.medium;
   CatalogProduct? _selectedProduct;
   bool _isSubmitting = false;
+  bool _picking = false;
+
+  // Keep the selection stable when attaching photos or changing the priority.
+  late final _catalogue = ref.read(catalogRepositoryProvider).fetchCatalogue();
 
   final List<({String fileName, Uint8List bytes})> _pickedAttachments = [];
 
@@ -74,18 +79,26 @@ class _CreateComplaintScreenState extends ConsumerState<CreateComplaintScreen> {
   }
 
   Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final image = await picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
-    if (image != null) {
+    if (_picking || _isSubmitting) return;
+    setState(() => _picking = true);
+    try {
+      final image = await PhotoPicker.choose(context, imageQuality: 80);
+      if (image == null || !mounted) return;
       final bytes = await image.readAsBytes();
+      if (!mounted) return;
       setState(() {
         _pickedAttachments.add((fileName: image.name, bytes: bytes));
       });
+    } on Object catch (error, stackTrace) {
+      AppLog.warn('Could not read attachment', error, stackTrace);
+      if (mounted) AppSnackbar.error(context, context.l10n.errorGenericTitle);
+    } finally {
+      if (mounted) setState(() => _picking = false);
     }
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_picking || _isSubmitting || !_formKey.currentState!.validate()) {
       return;
     }
 
@@ -101,7 +114,7 @@ class _CreateComplaintScreenState extends ConsumerState<CreateComplaintScreen> {
           productId: _selectedProduct?.id,
           unitId: widget.initialUnitId,
           referenceNumber: _referenceController.text.trim(),
-          attachmentFiles: _pickedAttachments,
+          attachmentFiles: _pickedAttachments.toList(growable: false),
         );
 
     if (!mounted) return;
@@ -179,32 +192,29 @@ class _CreateComplaintScreenState extends ConsumerState<CreateComplaintScreen> {
               const SizedBox(height: Spacing.x4),
 
               // Product Picker Dropdown
-              Consumer(
-                builder: (context, ref, child) {
-                  final catalogAsync = ref.watch(catalogRepositoryProvider);
-                  return FutureBuilder(
-                    future: catalogAsync.fetchCatalogue(),
-                    builder: (context, snapshot) {
-                      final products = snapshot.data?.valueOrNull ?? <CatalogProduct>[];
-                      return DropdownButtonFormField<CatalogProduct?>(
-                        value: _selectedProduct,
-                        decoration: InputDecoration(
-                          labelText: l10n.complaintFieldProduct,
-                          border: const OutlineInputBorder(),
-                        ),
-                        items: [
-                          const DropdownMenuItem<CatalogProduct?>(
-                            value: null,
-                            child: Text('None'),
-                          ),
-                          ...products.map((p) => DropdownMenuItem<CatalogProduct?>(
-                                value: p,
-                                child: Text('${p.name} (${p.productCode})'),
-                              )),
-                        ],
-                        onChanged: _isSubmitting ? null : (val) => setState(() => _selectedProduct = val),
-                      );
-                    },
+              FutureBuilder(
+                future: _catalogue,
+                builder: (context, snapshot) {
+                  final products = snapshot.data?.valueOrNull ?? <CatalogProduct>[];
+                  return DropdownButtonFormField<CatalogProduct?>(
+                    value: _selectedProduct,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: l10n.complaintFieldProduct,
+                      border: const OutlineInputBorder(),
+                    ),
+                    items: [
+                      const DropdownMenuItem<CatalogProduct?>(
+                        value: null,
+                        child: Text('None'),
+                      ),
+                      ...products.map((p) => DropdownMenuItem<CatalogProduct?>(
+                        value: p,
+                        child: Text('${p.name} (${p.productCode})',
+                            overflow: TextOverflow.ellipsis),
+                      )),
+                    ],
+                    onChanged: _isSubmitting ? null : (val) => setState(() => _selectedProduct = val),
                   );
                 },
               ),
@@ -258,11 +268,11 @@ class _CreateComplaintScreenState extends ConsumerState<CreateComplaintScreen> {
                   ..._pickedAttachments.map(
                     (att) => Chip(
                       label: Text(att.fileName, overflow: TextOverflow.ellipsis),
-                      onDeleted: () => setState(() => _pickedAttachments.remove(att)),
+                      onDeleted: _isSubmitting ? null : () => setState(() => _pickedAttachments.remove(att)),
                     ),
                   ),
                   OutlinedButton.icon(
-                    onPressed: _isSubmitting ? null : _pickImage,
+                    onPressed: _isSubmitting || _picking ? null : _pickImage,
                     icon: const Icon(Icons.add_a_photo_outlined, size: 18),
                     label: Text(l10n.complaintAddPhoto),
                   ),
@@ -272,7 +282,7 @@ class _CreateComplaintScreenState extends ConsumerState<CreateComplaintScreen> {
 
               AppButton(
                 label: l10n.complaintSubmitButton,
-                onPressed: _submit,
+                onPressed: _picking ? null : _submit,
                 isLoading: _isSubmitting,
               ),
             ],

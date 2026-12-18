@@ -47,7 +47,7 @@ import 'widgets/product_gallery.dart';
 ///
 /// Prefixed because the owner build already has a `ProductDetailScreen` and
 /// the router imports both files into the same library.
-class DealerProductDetailScreen extends ConsumerWidget {
+class DealerProductDetailScreen extends ConsumerStatefulWidget {
   /// Creates the detail screen for [productCode].
   const DealerProductDetailScreen({
     required this.productCode,
@@ -62,7 +62,18 @@ class DealerProductDetailScreen extends ConsumerWidget {
   final DealerExperience experience;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DealerProductDetailScreen> createState() =>
+      _DealerProductDetailScreenState();
+}
+
+class _DealerProductDetailScreenState
+    extends ConsumerState<DealerProductDetailScreen> {
+  String? _handledEnquiry;
+
+  @override
+  Widget build(BuildContext context) {
+    final productCode = widget.productCode;
+    final experience = widget.experience;
     final l10n = context.l10n;
     final detail = ref.watch(productByCodeProvider(productCode));
     final product = detail.valueOrNull;
@@ -71,12 +82,17 @@ class DealerProductDetailScreen extends ConsumerWidget {
 
     final uri = GoRouterState.of(context).uri;
     final autoEnquire = uri.queryParameters['autoEnquire'] == 'true';
-    if (autoEnquire && product != null) {
+    if (autoEnquire &&
+        product != null &&
+        _handledEnquiry != productCode &&
+        session is SessionSignedIn &&
+        session.profile.isApproved) {
+      _handledEnquiry = productCode;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final session = ref.read(sessionControllerProvider).valueOrNull;
-        if (session is SessionSignedIn && session.profile.isApproved) {
-          _ActionBar.launchEnquire(context, product);
-        }
+        if (!mounted ||
+            ModalRoute.of(context)?.isCurrent != true ||
+            widget.productCode != productCode) return;
+        _ActionBar.launchEnquire(context, product);
       });
     }
 
@@ -100,9 +116,8 @@ class DealerProductDetailScreen extends ConsumerWidget {
       ),
       // Pinned rather than scrolled to: save, share and enquire are why the
       // dealer opened this, and none of them should need a scroll to reach.
-      bottomNavigationBar: product == null
-          ? null
-          : _ActionBar(product: product),
+      bottomNavigationBar:
+          product == null ? null : _ActionBar(product: product),
     );
   }
 }
@@ -199,9 +214,8 @@ class _Header extends StatelessWidget {
               // Red rather than amber when it is out. This is the one fact on
               // the screen that changes what the dealer can promise today, and
               // a caution colour reads as a footnote next to the price.
-              tone: product.inStock
-                  ? AppBadgeTone.success
-                  : AppBadgeTone.danger,
+              tone:
+                  product.inStock ? AppBadgeTone.success : AppBadgeTone.danger,
             ),
             if (capacity.isNotEmpty)
               AppBadge(label: capacity, icon: Icons.water_drop_outlined),
@@ -216,6 +230,7 @@ class _Header extends StatelessWidget {
     );
   }
 }
+
 class _PriceCard extends StatelessWidget {
   const _PriceCard({
     required this.product,
@@ -259,7 +274,8 @@ class _PriceCard extends StatelessWidget {
             Builder(
               builder: (context) {
                 final discountPercent =
-                    (((product.mrp! - product.price) / product.mrp!) * 100).round();
+                    (((product.mrp! - product.price) / product.mrp!) * 100)
+                        .round();
                 return FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
@@ -514,7 +530,8 @@ class _ActionBar extends ConsumerWidget {
           .replaceAll('&autoEnquire=true', '')
           .replaceAll('?autoEnquire=true', '');
       final separator = rawPath.contains('?') ? '&' : '?';
-      final returnUrl = Uri.encodeComponent('$rawPath${separator}autoEnquire=true');
+      final returnUrl =
+          Uri.encodeComponent('$rawPath${separator}autoEnquire=true');
       context.push('${AppRoutes.login}?from=$returnUrl');
       return;
     }
@@ -550,16 +567,15 @@ class _ActionBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final isSaved = ref
-        .watch(savedControllerProvider)
-        .contains(product.productCode);
+    final isSaved =
+        ref.watch(savedControllerProvider).contains(product.productCode);
     // Watched while the screen is open rather than read at the moment of the
     // tap. The record is kept alive but starts empty in a dealer session, so a
     // share fired before it lands would go out without the phone number the
     // customer is supposed to ring - which is most of the point of sharing.
     final business =
         ref.watch(businessSettingsControllerProvider).valueOrNull ??
-        fallbackShareBusiness;
+            fallbackShareBusiness;
 
     return DecoratedBox(
       decoration: const BoxDecoration(
@@ -626,9 +642,8 @@ class _IconAction extends StatelessWidget {
       tooltip: tooltip,
       style: IconButton.styleFrom(
         foregroundColor: isActive ? AppColors.primary : AppColors.textSecondary,
-        backgroundColor: isActive
-            ? AppColors.primaryTint
-            : AppColors.disabledFill,
+        backgroundColor:
+            isActive ? AppColors.primaryTint : AppColors.disabledFill,
         minimumSize: const Size.square(48),
         shape: const RoundedRectangleBorder(borderRadius: AppRadius.controlAll),
       ),

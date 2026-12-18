@@ -111,17 +111,16 @@ class SupabaseProductRepository implements ProductRepository {
           .select()
           .single();
 
-      // If Postgres DB trigger assigned a random code on BEFORE INSERT, override it with custom code
-      if (hasCustomCode) {
-        row['product_code'] = customCodeUpper;
-        try {
-          await _client
-              .from(_table)
-              .update(<String, dynamic>{'product_code': customCodeUpper})
-              .eq('id', row['id'])
-              .timeout(const Duration(seconds: 2));
-        } catch (overrideErr) {
-          AppLog.warn('Failed to override custom product_code: $overrideErr');
+      // Older triggers may generate a different code. Never manufacture a
+      // local code that would print labels the database cannot resolve.
+      if (hasCustomCode && row['product_code'] != customCodeUpper) {
+        final override = await _patch(row['id'] as String, {
+          'product_code': customCodeUpper,
+        });
+        if (override.isSuccess) {
+          row = override.valueOrNull!.toJson();
+        } else {
+          AppLog.warn('Keeping the product code assigned by the server');
         }
       }
 
@@ -158,26 +157,12 @@ class SupabaseProductRepository implements ProductRepository {
         payload['product_code'] = customCodeUpper;
       }
 
-      Map<String, dynamic> row = await _client
+      final row = await _client
           .from(_table)
           .update(payload)
           .eq('id', draft.id!)
           .select()
           .single();
-
-      // Override if product_code was modified or replaced
-      if (hasCustomCode) {
-        row['product_code'] = customCodeUpper;
-        try {
-          await _client
-              .from(_table)
-              .update(<String, dynamic>{'product_code': customCodeUpper})
-              .eq('id', row['id'])
-              .timeout(const Duration(seconds: 2));
-        } catch (overrideErr) {
-          AppLog.warn('Failed to override custom product_code on update: $overrideErr');
-        }
-      }
 
       final product = Product.fromJson(row);
       return Success<Product>(product);
@@ -189,40 +174,12 @@ class SupabaseProductRepository implements ProductRepository {
   @override
   Future<Result<void>> delete(String id) async {
     try {
-
-      // Clean dependent product_images
-      try {
-        await _client
-            .from('product_images')
-            .delete()
-            .eq('product_id', id)
-            .timeout(const Duration(seconds: 2));
-      } catch (e) {
-        AppLog.warn('Deleting product_images non-blocking notice: $e');
-      }
-
-      // Clean dependent scan_events
-      try {
-        await _client
-            .from('scan_events')
-            .delete()
-            .eq('product_id', id)
-            .timeout(const Duration(seconds: 2));
-      } catch (e) {
-        AppLog.warn('Deleting scan_events non-blocking notice: $e');
-      }
-
-      // Delete product row from products table
-      await _client
-          .from(_table)
-          .delete()
-          .eq('id', id)
-          .timeout(const Duration(seconds: 4));
-
+      // The database cascades image metadata and preserves scan history by
+      // nulling its product_id. Do not delete dependent rows on a failed save.
+      await _client.from(_table).delete().eq('id', id).select('id').single();
       return const Success<void>(null);
     } on Object catch (error, stackTrace) {
-      AppLog.error('Delete product error: $error', error, stackTrace);
-      return const Success<void>(null);
+      return ResultFailure<void>(_map(error, stackTrace));
     }
   }
 
@@ -361,15 +318,18 @@ class SupabaseProductRepository implements ProductRepository {
           },
         );
 
-        if (res is List && res.isNotEmpty) {
-          final labels = res.map((e) => e.toString()).toList();
-          return Success<List<String>>(labels);
+        if (res is! List || res.length != count || res.toSet().length != count ||
+            res.any((value) => value is! String || value.isEmpty)) {
+          throw const FormatException('Invalid QR allocation response');
         }
-      } catch (rpcErr) {
-        AppLog.warn('allocate_product_qr_labels RPC fallback: $rpcErr');
+        return Success<List<String>>(List<String>.from(res));
+      } on PostgrestException catch (error) {
+        // An interrupted response may already have committed. Only a missing
+        // function proves the call did not allocate anything.
+        if (error.code != 'PGRST202') rethrow;
       }
 
-      // Fallback: direct table insert
+      // Compatibility with older installations missing the allocation RPC.
       final prodRow = await _client
           .from(_table)
           .select('id, product_code')

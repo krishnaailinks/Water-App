@@ -3,17 +3,16 @@ import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../../../../../core/extensions/build_context_x.dart';
 import '../../../../../core/theme/app_colors.dart';
 import '../../../../../core/theme/app_radius.dart';
 import '../../../../../core/theme/app_spacing.dart';
 import '../../../../../core/utils/app_logger.dart';
-import '../../../../../core/utils/media_permissions.dart';
 import '../../../../../core/widgets/app_button.dart';
 import '../../../../../core/widgets/app_confirm_dialog.dart';
 import '../../../../../core/widgets/app_snackbar.dart';
+import '../../../../../core/widgets/photo_picker.dart';
 import '../../../../../domain/models/product_draft.dart';
 import '../../application/product_detail_controller.dart';
 import '../../application/product_form_controller.dart';
@@ -36,68 +35,6 @@ class PhotosSection extends ConsumerWidget {
   /// The draft being edited.
   final ProductDraft draft;
 
-  Future<void> _pick(
-    BuildContext context,
-    WidgetRef ref,
-    MediaSource source,
-  ) async {
-    final l10n = context.l10n;
-
-    final permission = await MediaPermissions.request(source);
-    if (!context.mounted) {
-      return;
-    }
-
-    if (permission == MediaPermissionResult.permanentlyDenied) {
-      await _showPermanentlyDenied(context);
-      return;
-    }
-    if (permission == MediaPermissionResult.denied) {
-      AppSnackbar.error(context, l10n.permissionCameraTitle);
-      return;
-    }
-
-    try {
-      final picked = await ImagePicker().pickImage(
-        source: source == MediaSource.camera
-            ? ImageSource.camera
-            : ImageSource.gallery,
-        // The compressor does the real work; this only avoids handing it a
-        // 50 megapixel original from a modern phone camera.
-        maxWidth: 3000,
-        maxHeight: 3000,
-      );
-      if (picked == null) {
-        return;
-      }
-      await ref
-          .read(productFormControllerProvider(productId).notifier)
-          .addImage(File(picked.path));
-    } on Object catch (error, stackTrace) {
-      AppLog.warn('Image selection failed', error, stackTrace);
-      if (context.mounted) {
-        AppSnackbar.error(context, l10n.errorGenericTitle);
-      }
-    }
-  }
-
-  Future<void> _showPermanentlyDenied(BuildContext context) async {
-    final l10n = context.l10n;
-    final opened = await AppConfirmDialog.show(
-      context,
-      title: l10n.permissionCameraTitle,
-      message: l10n.permissionCameraBody,
-      confirmLabel: l10n.permissionOpenSettings,
-    );
-    if (!opened) {
-      return;
-    }
-    final launched = await MediaPermissions.openSettings();
-    if (!launched && context.mounted) {
-      AppSnackbar.error(context, l10n.permissionSettingsFailed);
-    }
-  }
-
   Future<void> _showSourceChooser(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
     if (draft.images.length >= maxProductImages) {
@@ -105,40 +42,18 @@ class PhotosSection extends ConsumerWidget {
       return;
     }
 
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (BuildContext sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.all(Spacing.x5),
-              child: Text(
-                l10n.chooseSourceTitle,
-                style: sheetContext.textTheme.titleMedium,
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_camera_outlined),
-              title: Text(l10n.sourceCamera),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _pick(context, ref, MediaSource.camera);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: Text(l10n.sourceGallery),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _pick(context, ref, MediaSource.gallery);
-              },
-            ),
-            const SizedBox(height: Spacing.x3),
-          ],
-        ),
-      ),
-    );
+    final picked = await PhotoPicker.choose(context);
+    if (picked == null || !context.mounted) return;
+    try {
+      await ref
+          .read(productFormControllerProvider(productId).notifier)
+          .addImage(File(picked.path));
+    } on Object catch (error, stackTrace) {
+      AppLog.warn('Could not add product photo', error, stackTrace);
+      if (context.mounted) {
+        AppSnackbar.error(context, l10n.errorGenericTitle);
+      }
+    }
   }
 
   Future<void> _confirmRemove(
@@ -154,7 +69,7 @@ class PhotosSection extends ConsumerWidget {
       confirmLabel: l10n.actionRemove,
       isDestructive: true,
     );
-    if (confirmed) {
+    if (confirmed && context.mounted) {
       await ref
           .read(productFormControllerProvider(productId).notifier)
           .removeImage(image.id);

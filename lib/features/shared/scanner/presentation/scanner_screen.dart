@@ -14,6 +14,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/utils/media_permissions.dart';
+import '../../../../core/utils/product_code.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/app_empty_state.dart';
 import '../../../../core/widgets/app_snackbar.dart';
@@ -31,22 +32,21 @@ import 'widgets/scanner_overlay.dart';
 /// [general] — the default tab mode. MWS-DOM opens the product detail,
 /// MWS-SN opens the unit detail. All three action tiles are shown.
 ///
-/// [registerProduct] — serial-only mode. Only MWS-SN codes are accepted.
-/// A successful scan pushes the Register Product form with the serial
-/// pre-filled. MWS-DOM codes show an inline explanation. Action tiles
-/// are hidden and the header reads "Scan Physical Unit".
-///
-/// [warrantyClaim] — identical to [registerProduct] but pushes the
-/// Claim/Warranty form instead.
+/// [registerProduct] and [warrantyClaim] capture a physical unit label.
+/// A dedicated scanner returns the serial to its caller; the scanner tab
+/// opens the selected form with that serial pre-filled.
 enum ScanMode {
   /// General catalogue + unit scan. Full action tile row shown.
   general,
 
-  /// Physical-unit serial scan for product registration (MWS-SN only).
+  /// Physical-unit serial scan for product registration.
   registerProduct,
 
-  /// Physical-unit serial scan for warranty claims (MWS-SN only).
+  /// Physical-unit serial scan for warranty claims.
   warrantyClaim,
+
+  /// Local scan test. No catalogue lookup or scan logging.
+  readLabel,
 }
 
 /// The barcode scanner.
@@ -59,12 +59,6 @@ enum ScanMode {
 ///
 /// Nothing in here is specific to one dealer role. The route a resolved code
 /// opens is the single difference between them, and it is a parameter.
-///
-/// When [mode] is [ScanMode.registerProduct] or [ScanMode.warrantyClaim] the
-/// scanner operates as a serial-capture widget: it only accepts MWS-SN codes,
-/// shows a purpose-specific header, hides the action tile row, and pushes the
-/// appropriate form screen with the serial pre-filled. This eliminates the
-/// need for any nested scanner implementation inside the form screens.
 class ScannerScreen extends ConsumerStatefulWidget {
   /// Creates the scanner.
   const ScannerScreen({
@@ -106,8 +100,14 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
   /// same one a later read would return.
   late final ScannerController _scanner;
 
-  ValueListenable<bool>? _visibility;
+  ValueListenable<TickerModeData>? _visibility;
   bool _isVisible = true;
+  bool _busy = false;
+  bool _returningSerial = false;
+  bool _resumed = WidgetsBinding.instance.lifecycleState == null ||
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  bool get _canScan => mounted && _isVisible && _resumed && !_busy;
 
   /// Current scan mode — can be changed in-place without pushing a new route.
   late ScanMode _mode;
@@ -133,41 +133,31 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     // off stage, so `mounted` says nothing about whether this tab is on
     // screen. TickerMode is the flag that does flip, and watching it is what
     // releases the camera the moment the dealer switches to the catalogue.
-    final notifier = TickerMode.getNotifier(context);
+    final notifier = TickerMode.getValuesNotifier(context);
     if (notifier == _visibility) {
       return;
     }
     _visibility?.removeListener(_handleVisibilityChanged);
     _visibility = notifier..addListener(_handleVisibilityChanged);
-    _isVisible = notifier.value;
+    _isVisible = notifier.value.enabled;
   }
 
   @override
   void dispose() {
     _visibility?.removeListener(_handleVisibilityChanged);
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(_scanner.stopCamera());
+    unawaited(_deactivate());
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    switch (state) {
-      case AppLifecycleState.resumed:
-        // Back through the permission request rather than straight to a
-        // start: access can have been withdrawn on the settings screen the
-        // dealer has just come back from.
-        unawaited(_activate());
-      case AppLifecycleState.inactive:
-      case AppLifecycleState.paused:
-      case AppLifecycleState.hidden:
-      case AppLifecycleState.detached:
-        unawaited(_deactivate());
-    }
+    _resumed = state == AppLifecycleState.resumed;
+    unawaited(_resumed ? _activate() : _deactivate());
   }
 
   void _handleVisibilityChanged() {
-    final isVisible = _visibility?.value ?? true;
+    final isVisible = _visibility?.value.enabled ?? true;
     if (isVisible == _isVisible) {
       return;
     }
@@ -175,16 +165,35 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     unawaited(isVisible ? _activate() : _deactivate());
   }
 
-  Future<void> _activate() async {
-    if (!mounted || !_isVisible) {
-      return;
-    }
-    await _scanner.startCamera();
+  Future<void> _activate({bool retry = false}) async {
+    if (_canScan) await _scanner.startCamera(this, retry: retry);
   }
 
-  Future<void> _deactivate() => _scanner.stopCamera();
+  Future<void> _deactivate() => _scanner.stopCamera(this);
+
+  /// A picker, manual sheet, lookup or route owns the flow until it returns.
+  /// In particular, Android resumes the app before the picker result arrives.
+  Future<void> _runExclusive(
+    Future<void> Function() action, {
+    bool pauseCamera = true,
+  }) async {
+    if (!_canScan) return;
+    _busy = true;
+    try {
+      if (pauseCamera) await _deactivate();
+      if (!mounted || !_isVisible) return;
+      await action();
+    } finally {
+      if (mounted && !_returningSerial) {
+        _busy = false;
+        if (_isVisible) _scanner.resumeScanning();
+        await _activate();
+      }
+    }
+  }
 
   Future<void> _handleDetection(BarcodeCapture capture) async {
+    if (!_canScan || !_scanner.ownsCamera(this)) return;
     final admission = _scanner.admitDetection(capture);
 
     switch (admission) {
@@ -198,23 +207,22 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
         // phone, and on a weak connection that is a second or two earlier.
         unawaited(HapticFeedback.mediumImpact());
         unawaited(SystemSound.play(SystemSoundType.click));
-        await _resolve(code, ScanSource.camera);
+        await _runExclusive(
+          () => _resolve(code, ScanSource.camera),
+          pauseCamera: false,
+        );
     }
   }
 
   Future<void> _resolve(String code, ScanSource source) async {
-    // Serial-only modes: accept MWS-SN, reject everything else with a
-    // clear explanation rather than the generic "invalid code" message.
-    if (_mode == ScanMode.registerProduct || _mode == ScanMode.warrantyClaim) {
+    if (_mode != ScanMode.general) {
       await _resolveSerialOnly(code);
       return;
     }
 
     // General mode: existing product + unit routing.
     final outcome = await _scanner.resolve(code);
-    if (!mounted) {
-      return;
-    }
+    if (!mounted || !_isVisible || !_resumed) return;
 
     switch (outcome) {
       case ScanMatched(:final product):
@@ -226,39 +234,33 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     }
   }
 
-  /// Handles a detected code when the scanner is in a serial-only mode.
-  ///
-  /// MWS-SN codes are forwarded to the appropriate form screen.
-  /// Handles a detected code when the scanner is in a mode like registerProduct or warrantyClaim.
-  ///
-  /// Accepts any machine or product code (MWS-SN, MWS-DOM, or custom barcode/serial) and
-  /// passes it directly to the target registration/claim form.
   Future<void> _resolveSerialOnly(String code) async {
-    final upper = code.trim().toUpperCase();
-    if (upper.isEmpty) {
-      _scanner.resumeScanning();
-      if (!mounted) return;
-      AppSnackbar.error(context, 'Invalid code scanned.');
+    final serial = ProductCode.normalise(code);
+    if (serial == null) {
+      _reject(ScanRejection.invalidCode);
+      return;
+    }
+    await _deactivate();
+    if (!mounted || !_isVisible) return;
+
+    // A scanner opened from a form must return to that *same* form.
+    if (widget.mode != ScanMode.general && context.canPop()) {
+      _returningSerial = true;
+      context.pop<String>(serial);
       return;
     }
 
-    // Stop camera and navigate to the appropriate form.
-    await _scanner.stopCamera();
-    if (!mounted) return;
-
+    if (widget.mode == ScanMode.readLabel) return;
     final session = ref.read(sessionControllerProvider).valueOrNull;
-    final isRetailer = session is SessionSignedIn && session.profile.role == UserRole.retailer;
-
-    final route = (_mode == ScanMode.registerProduct && !isRetailer)
-        ? '${AppRoutes.productRegistration}?serialNumber=$upper'
-        : '${AppRoutes.warrantyClaim}?serialNumber=$upper';
-
-    context.push(route);
-
-    if (mounted) {
+    final isRetailer =
+        session is SessionSignedIn && session.profile.role == UserRole.retailer;
+    final path = _mode == ScanMode.registerProduct && !isRetailer
+        ? AppRoutes.productRegistration
+        : AppRoutes.warrantyClaim;
+    final route = Uri(path: path, queryParameters: {'serialNumber': serial});
+    await context.push<void>(route.toString());
+    if (mounted && widget.mode == ScanMode.general) {
       setState(() => _mode = ScanMode.general);
-      _scanner.resumeScanning();
-      await _activate();
     }
   }
 
@@ -271,148 +273,76 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
   }
 
   Future<void> _openProduct(CatalogProduct product, ScanSource source) async {
+    await _deactivate();
+    if (!mounted || !_isVisible) return;
     _scanner.recordScan(product, source);
-
-    // The camera is released before the push rather than left running behind
-    // the product screen: it is the largest single power draw in the app and
-    // nothing on the other side of the push has any use for it.
-    await _scanner.stopCamera();
-    if (!mounted) {
-      return;
-    }
-
     await context.push<void>(widget.productRoute(product.productCode));
-    if (!mounted) {
-      return;
-    }
-
-    _scanner.resumeScanning();
-    await _activate();
   }
 
-  Future<void> _openUnit(ProductLookup unit, ScanSource source) async {
-    _scanner.recordScanForUnit(unit, source);
-
-    await _scanner.stopCamera();
-    if (!mounted) {
-      return;
-    }
-
-    await context.push<void>('/unit/${unit.serialNumber}');
-    if (!mounted) {
-      return;
-    }
-
-    _scanner.resumeScanning();
-    await _activate();
+  Future<void> _openUnit(ProductLookup unit, ScanSource source,
+      {bool logScan = true}) async {
+    await _deactivate();
+    if (!mounted || !_isVisible) return;
+    if (logScan) _scanner.recordScanForUnit(unit, source);
+    await context.push<void>('/unit/${Uri.encodeComponent(unit.serialNumber)}');
   }
 
   Future<void> _openManualEntry() async {
-    await _deactivate();
-    if (!mounted) {
+    if (_mode != ScanMode.general) {
+      final serial = await showDialog<String>(
+        context: context,
+        builder: (_) => const _SerialEntryDialog(),
+      );
+      if (mounted && serial != null) await _resolveSerialOnly(serial);
       return;
     }
 
-    // In serial-only modes, the manual entry sheet should accept serial
-    // numbers and resolve them directly.
-    if (_mode == ScanMode.registerProduct || _mode == ScanMode.warrantyClaim) {
-      await _openManualSerialEntry();
-      return;
+    final outcome = await ManualEntrySheet.show(context);
+    if (!mounted || !_isVisible) return;
+    if (outcome is ScanMatched) {
+      await _openProduct(outcome.product, ScanSource.manual);
+    } else if (outcome is ScanUnitMatched) {
+      // Manual unit entry is a lookup only, not a stock dispatch.
+      await _openUnit(outcome.unit, ScanSource.manual, logScan: false);
     }
-
-    final product = await ManualEntrySheet.show(context);
-    if (!mounted) {
-      return;
-    }
-
-    if (product == null) {
-      _scanner.resumeScanning();
-      await _activate();
-      return;
-    }
-
-    await _openProduct(product, ScanSource.manual);
-  }
-
-  /// Shows a text input for the physical unit serial (MWS-SN) in serial modes.
-  Future<void> _openManualSerialEntry() async {
-    final serial = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => _SerialEntryDialog(
-        mode: _mode,
-      ),
-    );
-    if (!mounted) return;
-
-    if (serial == null || serial.trim().isEmpty) {
-      _scanner.resumeScanning();
-      await _activate();
-      return;
-    }
-
-    await _resolveSerialOnly(serial.trim());
   }
 
   Future<void> _openGalleryScan() async {
-    await _deactivate();
-    if (!mounted) return;
-
+    final BarcodeCapture? capture;
     try {
-      final picker = ImagePicker();
-      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
-      if (image == null) {
-        _scanner.resumeScanning();
-        await _activate();
-        return;
-      }
-
-      final controller = MobileScannerController();
-      try {
-        final capture = await controller.analyzeImage(image.path);
-        if (capture == null || capture.barcodes.isEmpty) {
-          if (mounted) {
-            AppSnackbar.error(context, context.l10n.scanNoQrFound);
-          }
-          return;
-        }
-
-        if (capture.barcodes.length > 1) {
-          if (mounted) {
-            AppSnackbar.error(context, context.l10n.scanMultipleQrFound);
-          }
-          return;
-        }
-
-        final code =
-            capture.barcodes.first.rawValue ??
-            capture.barcodes.first.displayValue;
-        if (code == null || code.trim().isEmpty) {
-          if (mounted) {
-            AppSnackbar.error(context, context.l10n.scanInvalidCode);
-          }
-          return;
-        }
-
-        await _resolve(code.trim(), ScanSource.manual);
-      } finally {
-        await controller.dispose();
-      }
-    } catch (e) {
-      if (mounted) {
-        AppSnackbar.error(context, context.l10n.scanNoQrFound);
-      }
-    } finally {
-      if (mounted) {
-        _scanner.resumeScanning();
-        await _activate();
-      }
+      final image = await ImagePicker().pickImage(source: ImageSource.gallery);
+      if (!mounted || image == null) return;
+      // A second controller's dispose() stops the singleton Android camera,
+      // even if that controller was only used for a still image.
+      capture = await MobileScannerPlatform.instance.analyzeImage(image.path);
+    } catch (_) {
+      if (mounted) AppSnackbar.error(context, context.l10n.scanNoQrFound);
+      return;
     }
+    if (!mounted || !_isVisible) return;
+    if (capture == null || capture.barcodes.isEmpty) {
+      AppSnackbar.error(context, context.l10n.scanNoQrFound);
+      return;
+    }
+    if (capture.barcodes.length > 1) {
+      AppSnackbar.error(context, context.l10n.scanMultipleQrFound);
+      return;
+    }
+    final barcode = capture.barcodes.single;
+    final code = barcode.rawValue ?? barcode.displayValue;
+    if (code == null || code.trim().isEmpty) {
+      AppSnackbar.error(context, context.l10n.scanInvalidCode);
+      return;
+    }
+    await _resolve(code.trim(), ScanSource.manual);
   }
 
   /// Switches to Register Product mode in-place (called from action tile).
   void _switchToRegisterMode() {
+    if (_busy) return;
     final session = ref.read(sessionControllerProvider).valueOrNull;
-    if (session is SessionSignedIn && session.profile.role == UserRole.retailer) {
+    if (session is SessionSignedIn &&
+        session.profile.role == UserRole.retailer) {
       return;
     }
     setState(() => _mode = ScanMode.registerProduct);
@@ -420,20 +350,32 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
 
   /// Switches to Claim/Warranty mode in-place (called from action tile).
   void _switchToClaimMode() {
+    if (_busy) return;
     setState(() => _mode = ScanMode.warrantyClaim);
   }
 
   /// Returns to general mode (called when the mode banner back arrow is tapped).
-  void _resetToGeneralMode() {
-    setState(() => _mode = ScanMode.general);
+  void _leaveSerialMode() {
+    if (widget.mode == ScanMode.general) {
+      if (!_busy) setState(() => _mode = ScanMode.general);
+    } else if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go(_mode == ScanMode.registerProduct
+          ? AppRoutes.productRegistration
+          : AppRoutes.warrantyClaim);
+    }
   }
 
   Future<void> _openSettings() async {
-    final opened = await MediaPermissions.openSettings();
-    if (!mounted || opened) {
-      return;
+    try {
+      if (await MediaPermissions.openSettings()) return;
+    } catch (_) {
+      // Some devices do not expose per-app settings.
     }
-    AppSnackbar.error(context, context.l10n.permissionSettingsFailed);
+    if (mounted) {
+      AppSnackbar.error(context, context.l10n.permissionSettingsFailed);
+    }
   }
 
   @override
@@ -445,40 +387,42 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isSerialMode ? 'Scan Physical Unit' : l10n.scanTitle,
+          isSerialMode && _mode != ScanMode.readLabel
+              ? 'Scan Physical Unit'
+              : l10n.scanTitle,
         ),
         leading: widget.onClose != null
             ? IconButton(
                 onPressed: widget.onClose,
                 icon: const Icon(Icons.close_rounded),
-                tooltip:
-                    MaterialLocalizations.of(context).closeButtonTooltip,
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
               )
             : isSerialMode
                 // In-place mode: show back arrow to return to general mode.
                 ? IconButton(
-                    onPressed: _resetToGeneralMode,
+                    onPressed: _leaveSerialMode,
                     icon: const Icon(Icons.arrow_back_rounded),
-                    tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                    tooltip:
+                        MaterialLocalizations.of(context).backButtonTooltip,
                   )
                 : null,
       ),
       body: Column(
         children: <Widget>[
           // Mode banner — shown in serial modes to explain the purpose.
-          if (isSerialMode)
+          if (isSerialMode && _mode != ScanMode.readLabel)
             _ModeBanner(mode: _mode)
-          else
+          else if (!isSerialMode)
             // Action tiles — only shown in general mode.
             _ThreeActionHeader(
               onRegisterProduct: _switchToRegisterMode,
               onClaimWarranty: _switchToClaimMode,
-              onScanCode: () {}, // already in general mode
+              onScanCode: () => unawaited(_activate(retry: true)),
             ),
           Expanded(child: _buildViewfinder(state)),
           _BottomControlBar(
-            onManualPressed: () => unawaited(_openManualEntry()),
-            onGalleryPressed: () => unawaited(_openGalleryScan()),
+            onManualPressed: () => unawaited(_runExclusive(_openManualEntry)),
+            onGalleryPressed: () => unawaited(_runExclusive(_openGalleryScan)),
             isSerialMode: isSerialMode,
           ),
         ],
@@ -492,13 +436,21 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     switch (state.permission) {
       case ScannerPermission.unknown:
         return const _CameraPlaceholder();
+      case ScannerPermission.failed:
+        return AppEmptyState(
+          icon: Icons.videocam_off_outlined,
+          title: l10n.scanCameraFailed,
+          message: l10n.errorGenericBody,
+          actionLabel: l10n.actionRetry,
+          onAction: () => unawaited(_activate(retry: true)),
+        );
       case ScannerPermission.denied:
         return AppEmptyState(
           icon: Icons.photo_camera_outlined,
           title: l10n.scanPermissionTitle,
           message: l10n.scanPermissionBody,
           actionLabel: l10n.actionRetry,
-          onAction: () => unawaited(_activate()),
+          onAction: () => unawaited(_activate(retry: true)),
         );
       case ScannerPermission.permanentlyDenied:
         return AppEmptyState(
@@ -510,17 +462,20 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
         );
       case ScannerPermission.granted:
         final camera = state.camera;
-        if (camera == null) {
+        if (camera == null ||
+            !_scanner.ownsCamera(this) ||
+            !TickerMode.valuesOf(context).enabled) {
           return const _CameraPlaceholder();
         }
         return _Viewfinder(
+          key: ValueKey<MobileScannerController>(camera),
           camera: camera,
           isResolving: state.isResolving,
           onDetect: (BarcodeCapture capture) =>
               unawaited(_handleDetection(capture)),
-          onRetry: () => unawaited(_scanner.retryCamera()),
+          onRetry: () => unawaited(_activate(retry: true)),
           onToggleTorch: () => unawaited(_scanner.toggleTorch()),
-          onSwitchCamera: () => unawaited(_scanner.switchCamera()),
+          onSwitchCamera: () => unawaited(_scanner.switchCamera(this)),
         );
     }
   }
@@ -542,7 +497,7 @@ class _ModeBanner extends StatelessWidget {
     final isRegister = mode == ScanMode.registerProduct;
     return Container(
       width: double.infinity,
-      color: AppColors.primary.withOpacity(0.08),
+      color: AppColors.primary.withValues(alpha: 0.08),
       padding: const EdgeInsets.symmetric(
         horizontal: Spacing.x4,
         vertical: Spacing.x3,
@@ -550,9 +505,7 @@ class _ModeBanner extends StatelessWidget {
       child: Row(
         children: <Widget>[
           Icon(
-            isRegister
-                ? Icons.add_box_outlined
-                : Icons.build_circle_outlined,
+            isRegister ? Icons.add_box_outlined : Icons.build_circle_outlined,
             size: 20,
             color: AppColors.primary,
           ),
@@ -572,7 +525,7 @@ class _ModeBanner extends StatelessWidget {
                 Text(
                   'Scan the QR label or code on the machine or product box',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: AppColors.primary.withOpacity(0.8),
+                        color: AppColors.primary.withValues(alpha: 0.8),
                       ),
                 ),
               ],
@@ -588,8 +541,9 @@ class _ModeBanner extends StatelessWidget {
 // Viewfinder
 // ---------------------------------------------------------------------------
 
-class _Viewfinder extends StatelessWidget {
+class _Viewfinder extends StatefulWidget {
   const _Viewfinder({
+    super.key,
     required this.camera,
     required this.isResolving,
     required this.onDetect,
@@ -597,14 +551,6 @@ class _Viewfinder extends StatelessWidget {
     required this.onToggleTorch,
     required this.onSwitchCamera,
   });
-
-  /// How far the scan window must resize before the platform is told about it.
-  ///
-  /// Every layout pass recomputes the rectangle, and the system bars settling
-  /// or the shell's bottom bar animating produces a run of them that differ by
-  /// a pixel or two. Each one would otherwise cross the platform channel and
-  /// reconfigure the decoder mid-scan.
-  static const double _scanWindowThreshold = 12;
 
   final MobileScannerController camera;
   final bool isResolving;
@@ -614,7 +560,31 @@ class _Viewfinder extends StatelessWidget {
   final VoidCallback onSwitchCamera;
 
   @override
+  State<_Viewfinder> createState() => _ViewfinderState();
+}
+
+class _ViewfinderState extends State<_Viewfinder> {
+  late final StreamSubscription<BarcodeCapture> _subscription;
+
+  @override
+  void initState() {
+    super.initState();
+    // 5.2.3 registers an unremoved lifecycle observer when onDetect is set
+    // with an external controller. Keep the subscription here instead.
+    _subscription = widget.camera.barcodes.listen((capture) {
+      if (mounted && widget.camera.value.isRunning) widget.onDetect(capture);
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_subscription.cancel());
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final camera = widget.camera;
     final l10n = context.l10n;
 
     return ValueListenableBuilder<MobileScannerState>(
@@ -626,9 +596,11 @@ class _Viewfinder extends StatelessWidget {
             title: l10n.scanCameraFailed,
             message: l10n.errorGenericBody,
             actionLabel: l10n.actionRetry,
-            onAction: onRetry,
+            onAction: widget.onRetry,
           );
         }
+
+        if (!state.isRunning) return const _CameraPlaceholder();
 
         return LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
@@ -641,15 +613,10 @@ class _Viewfinder extends StatelessWidget {
               fit: StackFit.expand,
               children: <Widget>[
                 MobileScanner(
-                  // Keyed on the controller so replacing a failed camera
-                  // builds a fresh state: the preview binds its barcode
-                  // subscription once, to whichever controller it was
-                  // first given.
-                  key: ValueKey<MobileScannerController>(camera),
                   controller: camera,
-                  onDetect: onDetect,
+                  // The plugin compares fractional coordinates. A threshold
+                  // in pixels would freeze the window after a layout change.
                   scanWindow: window,
-                  scanWindowUpdateThreshold: _scanWindowThreshold,
                   // The camera-failure state is handled above, on the same
                   // notifier, so only the pre-initialisation gap reaches
                   // here — it must not flash the package's black error card.
@@ -661,7 +628,7 @@ class _Viewfinder extends StatelessWidget {
                   top: window.bottom + Spacing.x5,
                   left: Spacing.x5,
                   right: Spacing.x5,
-                  child: isResolving
+                  child: widget.isResolving
                       ? _SearchingPill(label: l10n.scanSearching)
                       : _ScanHint(label: l10n.scanHint),
                 ),
@@ -671,8 +638,8 @@ class _Viewfinder extends StatelessWidget {
                   child: _CameraControls(
                     torchState: state.torchState,
                     canSwitchCamera: (state.availableCameras ?? 1) > 1,
-                    onToggleTorch: onToggleTorch,
-                    onSwitchCamera: onSwitchCamera,
+                    onToggleTorch: widget.onToggleTorch,
+                    onSwitchCamera: widget.onSwitchCamera,
                   ),
                 ),
               ],
@@ -756,7 +723,7 @@ class _CameraButton extends StatelessWidget {
       child: Material(
         color: isActive
             ? AppColors.primary
-            : AppColors.ink.withOpacity(0.55),
+            : AppColors.ink.withValues(alpha: 0.55),
         shape: const CircleBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -881,7 +848,8 @@ class _ThreeActionHeader extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final session = ref.watch(sessionControllerProvider).valueOrNull;
-    final isRetailer = session is SessionSignedIn && session.profile.role == UserRole.retailer;
+    final isRetailer =
+        session is SessionSignedIn && session.profile.role == UserRole.retailer;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -1048,9 +1016,7 @@ class _BottomControlBar extends StatelessWidget {
 /// A simple dialog for manually entering a physical unit serial number (MWS-SN).
 /// Used in [ScanMode.registerProduct] and [ScanMode.warrantyClaim] modes.
 class _SerialEntryDialog extends StatefulWidget {
-  const _SerialEntryDialog({required this.mode});
-
-  final ScanMode mode;
+  const _SerialEntryDialog();
 
   @override
   State<_SerialEntryDialog> createState() => _SerialEntryDialogState();
@@ -1063,7 +1029,9 @@ class _SerialEntryDialogState extends State<_SerialEntryDialog> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _focusNode.requestFocus());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
   }
 
   @override
@@ -1075,9 +1043,8 @@ class _SerialEntryDialogState extends State<_SerialEntryDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isRegister = widget.mode == ScanMode.registerProduct;
     return AlertDialog(
-      title: Text(isRegister ? 'Enter Unit Serial' : 'Enter Unit Serial'),
+      title: const Text('Enter Unit Serial'),
       content: TextField(
         controller: _controller,
         focusNode: _focusNode,

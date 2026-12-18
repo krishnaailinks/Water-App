@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/errors/app_failure.dart';
+import '../../../../core/errors/failure_presentation.dart';
+import '../../../../core/widgets/app_error_state.dart';
 import '../../../../core/extensions/build_context_x.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -43,7 +46,7 @@ class _AdminRegistrationsScreenState
     _future = ref.read(productRegistrationRepositoryProvider).fetchRegistrations().then(
           (result) => result.fold(
             onSuccess: (units) => units,
-            onFailure: (_) => <ProductLookup>[],
+            onFailure: (failure) => throw failure,
           ),
         );
   }
@@ -119,9 +122,10 @@ class _AdminRegistrationsScreenState
                 }
 
                 if (snapshot.hasError) {
-                  return Center(
-                    child: Text(
-                        'Failed to load registrations: ${snapshot.error}'),
+                  final error = snapshot.error;
+                  return AppErrorState(
+                    failure: error is AppFailure ? error : UnexpectedFailure(cause: error),
+                    onRetry: () => setState(_loadRegistrations),
                   );
                 }
 
@@ -237,7 +241,7 @@ class _AdminRegistrationsScreenState
     final result = await EditRegistrationDialog.show(context, reg);
 
     if (result != null && mounted) {
-      await ref.read(productRegistrationRepositoryProvider).updateRegistration(
+      final saved = await ref.read(productRegistrationRepositoryProvider).updateRegistration(
             registrationId: reg.id,
             customerName: result['customerName']!,
             customerPhone: result['customerPhone']!,
@@ -248,11 +252,15 @@ class _AdminRegistrationsScreenState
             sellerPhone: result['sellerPhone'],
           );
 
-      if (mounted) {
-        setState(() {
-          _loadRegistrations();
-        });
+      if (!mounted) return;
+      final failure = saved.failureOrNull;
+      if (failure != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(failure.message(context.l10n))),
+        );
+        return;
       }
+      setState(_loadRegistrations);
     }
   }
 
@@ -280,12 +288,18 @@ class _AdminRegistrationsScreenState
     );
 
     if (confirmed == true && mounted) {
-      await ref.read(productRegistrationRepositoryProvider).deleteRegistration(reg.id);
-      if (mounted) {
-        setState(() {
-          _loadRegistrations();
-        });
+      final deletion = await ref
+          .read(productRegistrationRepositoryProvider)
+          .deleteRegistration(reg.id);
+      if (!mounted) return;
+      final failure = deletion.failureOrNull;
+      if (failure != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(failure.message(context.l10n))),
+        );
+        return;
       }
+      setState(_loadRegistrations);
     }
   }
 }

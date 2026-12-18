@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errors/failure_presentation.dart';
+import '../../../../core/errors/app_failure.dart';
+import '../../../../core/widgets/app_error_state.dart';
 import '../../../../core/extensions/build_context_x.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -39,7 +41,7 @@ class _UserRegistrationsScreenState extends ConsumerState<UserRegistrationsScree
     _future = ref.read(productRegistrationRepositoryProvider).fetchRegistrations(userId: userId).then(
           (result) => result.fold(
             onSuccess: (units) => units,
-            onFailure: (_) => <ProductLookup>[],
+            onFailure: (failure) => throw failure,
           ),
         );
   }
@@ -65,6 +67,14 @@ class _UserRegistrationsScreenState extends ConsumerState<UserRegistrationsScree
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
+          }
+
+          if (snapshot.hasError) {
+            final error = snapshot.error;
+            return AppErrorState(
+              failure: error is AppFailure ? error : UnexpectedFailure(cause: error),
+              onRetry: () => setState(_loadRegistrations),
+            );
           }
 
           final units = snapshot.data ?? <ProductLookup>[];
@@ -223,7 +233,7 @@ class _UserRegistrationsScreenState extends ConsumerState<UserRegistrationsScree
     final result = await EditRegistrationDialog.show(context, reg);
 
     if (result != null && mounted) {
-      await ref.read(productRegistrationRepositoryProvider).updateRegistration(
+      final saved = await ref.read(productRegistrationRepositoryProvider).updateRegistration(
         registrationId: reg.id,
         customerName: result['customerName']!,
         customerPhone: result['customerPhone']!,
@@ -234,11 +244,15 @@ class _UserRegistrationsScreenState extends ConsumerState<UserRegistrationsScree
         sellerPhone: result['sellerPhone'],
       );
 
-      if (mounted) {
-        setState(() {
-          _loadRegistrations();
-        });
+      if (!mounted) return;
+      final failure = saved.failureOrNull;
+      if (failure != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(failure.message(context.l10n))),
+        );
+        return;
       }
+      setState(_loadRegistrations);
     }
   }
 

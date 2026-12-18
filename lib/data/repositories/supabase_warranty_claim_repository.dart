@@ -19,7 +19,19 @@ class SupabaseWarrantyClaimRepository implements WarrantyClaimRepository {
   SupabaseWarrantyClaimRepository(this._client);
 
   final SupabaseClient _client;
-  final List<WarrantyClaim> _inMemoryClaims = <WarrantyClaim>[];
+  // The original client used four status names. The bundled database
+  // distinguishes additional stages while a request is still pending.
+  static List<String> _wireStatuses(WarrantyClaimStatus status) => switch (status) {
+    WarrantyClaimStatus.pending => const ['pending', 'submitted', 'under_review', 'in_repair'],
+    WarrantyClaimStatus.resolved => const ['resolved', 'completed'],
+    _ => [status.name],
+  };
+
+  static String _displayStatus(String? value) => switch (value) {
+    'submitted' || 'under_review' || 'in_repair' || null => 'pending',
+    'completed' => 'resolved',
+    _ => value,
+  };
 
   @override
   Future<Result<WarrantyClaim>> submitClaim({
@@ -70,11 +82,33 @@ class SupabaseWarrantyClaimRepository implements WarrantyClaimRepository {
         insertData['product_id'] = dbProductId;
       }
 
-      final response = await _client
+      Future<Map<String, dynamic>> insert() async => await _client
           .from('warranty_claims')
           .insert(insertData)
           .select()
           .single();
+
+      late final Map<String, dynamic> response;
+      try {
+        response = await insert();
+      } on PostgrestException catch (error) {
+        // A constraint failure rolls back the entire insert. Never retry a
+        // timeout or other ambiguous result that could duplicate a claim.
+        if (error.code != '23514' ||
+            !(error.message.contains('warranty_claims_claim_type_check') ||
+              error.message.contains('warranty_claims_status_check'))) {
+          rethrow;
+        }
+        insertData['claim_type'] = switch (claimType) {
+          'Part Replacement' => 'replacement',
+          'Performance Issue' => 'repair',
+          _ => 'other',
+        };
+        // Preserve the dealer's original choice even for legacy free-text types.
+        insertData['description'] = '$claimType — $description';
+        insertData.remove('status'); // Use this schema's initial status.
+        response = await insert();
+      }
 
       final claimId = response['id'] as String;
       final detailsRes = await fetchClaimById(claimId);
@@ -101,9 +135,6 @@ class SupabaseWarrantyClaimRepository implements WarrantyClaimRepository {
         modelNumber: (claim.modelNumber != null && claim.modelNumber!.isNotEmpty) ? claim.modelNumber! : cleanUnitId,
       );
 
-      _inMemoryClaims.removeWhere((c) => c.id == fullClaim.id);
-      _inMemoryClaims.insert(0, fullClaim);
-
       return Success<WarrantyClaim>(fullClaim);
     } on Object catch (error, stackTrace) {
       return ResultFailure<WarrantyClaim>(_map(error, stackTrace));
@@ -118,166 +149,142 @@ class SupabaseWarrantyClaimRepository implements WarrantyClaimRepository {
     try {
       final dbClaims = <WarrantyClaim>[];
 
-      try {
-        var query = _client.from('warranty_claims').select();
-        if (userId != null && userId.isNotEmpty) {
-          query = query.eq('user_id', userId);
-        }
-        if (status != null) {
-          query = query.eq('status', status.name);
-        }
-
-        final rows = await query.order('created_at', ascending: false);
-        final rawList = rows as List;
-
-        final isUuid = RegExp(r'^[0-9a-fA-F-]{36}$');
-        final userIds = <String>{};
-        final directProductIds = <String>{};
-        final missingProductUnitIds = <String>{};
-
-        for (final r in rawList) {
-          final rowMap = Map<String, dynamic>.from(r as Map);
-          final uid = rowMap['user_id']?.toString();
-          if (uid != null && uid.isNotEmpty && isUuid.hasMatch(uid)) {
-            userIds.add(uid);
-          }
-          final pid = rowMap['product_id']?.toString();
-          if (pid != null && pid.isNotEmpty && isUuid.hasMatch(pid)) {
-            directProductIds.add(pid);
-          } else {
-            final unitId = rowMap['unit_id']?.toString().trim();
-            if (unitId != null && unitId.isNotEmpty) {
-              missingProductUnitIds.add(unitId);
-            }
-          }
-        }
-
-        final qrToProductIdMap = <String, String>{};
-        if (missingProductUnitIds.isNotEmpty) {
-          try {
-            final qrRows = await _client
-                .from('product_qr_labels')
-                .select('qr_code, product_id')
-                .inFilter('qr_code', missingProductUnitIds.toList());
-            for (final qr in qrRows as List) {
-              final qrMap = Map<String, dynamic>.from(qr as Map);
-              final code = qrMap['qr_code']?.toString();
-              final pId = qrMap['product_id']?.toString();
-              if (code != null && pId != null) {
-                qrToProductIdMap[code] = pId;
-                directProductIds.add(pId);
-              }
-            }
-          } catch (e) {
-            AppLog.warn('Could not batch fetch QR labels for claims: $e');
-          }
-        }
-
-        final profilesMap = <String, Map<String, dynamic>>{};
-        if (userIds.isNotEmpty) {
-          try {
-            final profileRows = await _client
-                .from('profiles')
-                .select('id, full_name, firm_name, phone, role')
-                .inFilter('id', userIds.toList());
-            for (final p in profileRows as List) {
-              final pMap = Map<String, dynamic>.from(p as Map);
-              profilesMap[pMap['id'].toString()] = pMap;
-            }
-          } catch (e) {
-            AppLog.warn('Could not batch fetch profiles for claims: $e');
-          }
-        }
-
-        final productsMap = <String, Map<String, dynamic>>{};
-        if (directProductIds.isNotEmpty) {
-          try {
-            final prodRows = await _client
-                .from('products')
-                .select('id, name, product_code, model_number, category')
-                .inFilter('id', directProductIds.toList());
-            for (final pr in prodRows as List) {
-              final prMap = Map<String, dynamic>.from(pr as Map);
-              productsMap[prMap['id'].toString()] = prMap;
-            }
-          } catch (e) {
-            AppLog.warn('Could not batch fetch products for claims: $e');
-          }
-        }
-
-        for (final r in rawList) {
-          final rowMap = Map<String, dynamic>.from(r as Map);
-          final uid = rowMap['user_id']?.toString() ?? '';
-          var pid = rowMap['product_id']?.toString() ?? '';
-          final unitId = rowMap['unit_id']?.toString() ?? '';
-
-          if (pid.isEmpty && qrToProductIdMap.containsKey(unitId)) {
-            pid = qrToProductIdMap[unitId]!;
-          }
-
-          final profile = profilesMap[uid];
-          final product = productsMap[pid];
-
-          final displaySerial = unitId.isNotEmpty
-              ? unitId
-              : (product?['product_code']?.toString() ?? '');
-
-          final prodName = product?['name']?.toString() ??
-              (displaySerial.isNotEmpty ? displaySerial : '');
-
-          final claimNumber = rowMap['claim_number']?.toString() ?? '';
-
-          final combined = <String, dynamic>{
-            'id': rowMap['id'],
-            'claim_number': claimNumber,
-            'unit_id': unitId,
-            'user_id': uid,
-            'product_id': pid,
-            'claim_type': rowMap['claim_type'],
-            'description': rowMap['description'],
-            'contact_phone': rowMap['contact_phone'],
-            'status': rowMap['status'],
-            'admin_notes': rowMap['admin_notes'],
-            'created_at': rowMap['created_at'],
-            'updated_at': rowMap['updated_at'],
-            'serial_number': displaySerial,
-            'product_name': prodName,
-            'model_number': product?['model_number'] ?? product?['product_code'],
-            'category': product?['category'] ?? 'domestic',
-            'user_full_name': profile?['full_name'],
-            'user_company': profile?['firm_name'],
-            'user_phone': profile?['phone'] ?? rowMap['contact_phone'],
-            'user_role': profile?['role'],
-          };
-
-          dbClaims.add(_mapDetailsToClaim(combined));
-        }
-      } catch (dbError) {
-        AppLog.warn('Failed to query DB warranty_claims: $dbError');
+      var query = _client.from('warranty_claims').select();
+      if (userId != null && userId.isNotEmpty) {
+        query = query.eq('user_id', userId);
+      }
+      if (status != null) {
+        query = query.inFilter('status', _wireStatuses(status));
       }
 
-      final mergedMap = <String, WarrantyClaim>{};
+      final rows = await query.order('created_at', ascending: false);
+      final rawList = rows as List;
 
-      for (final claim in _inMemoryClaims) {
-        if (userId != null && userId.isNotEmpty && claim.userId != userId) {
-          continue;
-        }
-        if (status != null && claim.status != status) {
-          continue;
-        }
-        mergedMap[claim.id] = claim;
-      }
+      final isUuid = RegExp(r'^[0-9a-fA-F-]{36}$');
+      final userIds = <String>{};
+      final directProductIds = <String>{};
+      final missingProductUnitIds = <String>{};
 
-      for (final claim in dbClaims) {
-        if (!mergedMap.containsKey(claim.id)) {
-          mergedMap[claim.id] = claim;
+      for (final r in rawList) {
+        final rowMap = Map<String, dynamic>.from(r as Map);
+        final uid = rowMap['user_id']?.toString();
+        if (uid != null && uid.isNotEmpty && isUuid.hasMatch(uid)) {
+          userIds.add(uid);
+        }
+        final pid = rowMap['product_id']?.toString();
+        if (pid != null && pid.isNotEmpty && isUuid.hasMatch(pid)) {
+          directProductIds.add(pid);
+        } else {
+          final unitId = rowMap['unit_id']?.toString().trim();
+          if (unitId != null && unitId.isNotEmpty) {
+            missingProductUnitIds.add(unitId);
+          }
         }
       }
 
-      final resultList = mergedMap.values.toList();
-      resultList.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      final qrToProductIdMap = <String, String>{};
+      if (missingProductUnitIds.isNotEmpty) {
+        try {
+          final qrRows = await _client
+              .from('product_qr_labels')
+              .select('qr_code, product_id')
+              .inFilter('qr_code', missingProductUnitIds.toList());
+          for (final qr in qrRows as List) {
+            final qrMap = Map<String, dynamic>.from(qr as Map);
+            final code = qrMap['qr_code']?.toString();
+            final pId = qrMap['product_id']?.toString();
+            if (code != null && pId != null) {
+              qrToProductIdMap[code] = pId;
+              directProductIds.add(pId);
+            }
+          }
+        } catch (e) {
+          AppLog.warn('Could not batch fetch QR labels for claims: $e');
+        }
+      }
 
-      return Success<List<WarrantyClaim>>(resultList);
+      final profilesMap = <String, Map<String, dynamic>>{};
+      if (userIds.isNotEmpty) {
+        try {
+          final profileRows = await _client
+              .from('profiles')
+              .select('id, full_name, firm_name, phone, role')
+              .inFilter('id', userIds.toList());
+          for (final p in profileRows as List) {
+            final pMap = Map<String, dynamic>.from(p as Map);
+            profilesMap[pMap['id'].toString()] = pMap;
+          }
+        } catch (e) {
+          AppLog.warn('Could not batch fetch profiles for claims: $e');
+        }
+      }
+
+      final productsMap = <String, Map<String, dynamic>>{};
+      if (directProductIds.isNotEmpty) {
+        try {
+          final prodRows = await _client
+              .from('products')
+              .select('id, name, product_code, model_number, category')
+              .inFilter('id', directProductIds.toList());
+          for (final pr in prodRows as List) {
+            final prMap = Map<String, dynamic>.from(pr as Map);
+            productsMap[prMap['id'].toString()] = prMap;
+          }
+        } catch (e) {
+          AppLog.warn('Could not batch fetch products for claims: $e');
+        }
+      }
+
+      for (final r in rawList) {
+        final rowMap = Map<String, dynamic>.from(r as Map);
+        final uid = rowMap['user_id']?.toString() ?? '';
+        var pid = rowMap['product_id']?.toString() ?? '';
+        final unitId = rowMap['unit_id']?.toString() ?? '';
+
+        if (pid.isEmpty && qrToProductIdMap.containsKey(unitId)) {
+          pid = qrToProductIdMap[unitId]!;
+        }
+
+        final profile = profilesMap[uid];
+        final product = productsMap[pid];
+
+        final displaySerial = unitId.isNotEmpty
+            ? unitId
+            : (product?['product_code']?.toString() ?? '');
+
+        final prodName = product?['name']?.toString() ??
+            (displaySerial.isNotEmpty ? displaySerial : '');
+
+        final claimNumber = rowMap['claim_number']?.toString() ?? '';
+
+        final combined = <String, dynamic>{
+          'id': rowMap['id'],
+          'claim_number': claimNumber,
+          'unit_id': unitId,
+          'user_id': uid,
+          'product_id': pid,
+          'claim_type': rowMap['claim_type'],
+          'description': rowMap['description'],
+          'contact_phone': rowMap['contact_phone'],
+          'status': rowMap['status'],
+          'admin_notes': rowMap['admin_notes'],
+          'created_at': rowMap['created_at'],
+          'updated_at': rowMap['updated_at'],
+          'serial_number': displaySerial,
+          'product_name': prodName,
+          'model_number': product?['model_number'] ?? product?['product_code'],
+          'category': product?['category'] ?? 'domestic',
+          'user_full_name': profile?['full_name'],
+          'user_company': profile?['firm_name'],
+          'user_phone': profile?['phone'] ?? rowMap['contact_phone'],
+          'user_role': profile?['role'],
+        };
+
+        dbClaims.add(_mapDetailsToClaim(combined));
+      }
+      // Re-read server state on every refresh. A keep-alive in-memory copy
+      // could shadow an administrator's update or survive a user switch.
+      return Success<List<WarrantyClaim>>(dbClaims);
     } on Object catch (error, stackTrace) {
       return ResultFailure<List<WarrantyClaim>>(_map(error, stackTrace));
     }
@@ -286,11 +293,6 @@ class SupabaseWarrantyClaimRepository implements WarrantyClaimRepository {
   @override
   Future<Result<WarrantyClaim?>> fetchClaimById(String claimId) async {
     try {
-      final localMatch = _inMemoryClaims.cast<WarrantyClaim?>().firstWhere(
-            (c) => c?.id == claimId,
-            orElse: () => null,
-          );
-
       try {
         final rpcRes = await _client.rpc<dynamic>(
           'get_warranty_claim_details',
@@ -306,95 +308,90 @@ class SupabaseWarrantyClaimRepository implements WarrantyClaimRepository {
             'get_warranty_claim_details RPC failed, using fallback query: $rpcError');
       }
 
-      try {
-        final row = await _client
-            .from('warranty_claims')
-            .select()
-            .eq('id', claimId)
-            .maybeSingle();
+      final row = await _client
+          .from('warranty_claims')
+          .select()
+          .eq('id', claimId)
+          .maybeSingle();
 
-        if (row != null) {
-          final rowMap = Map<String, dynamic>.from(row);
-          final uid = rowMap['user_id']?.toString() ?? '';
-          var pid = rowMap['product_id']?.toString() ?? '';
-          final unitId = rowMap['unit_id']?.toString() ?? '';
+      if (row != null) {
+        final rowMap = Map<String, dynamic>.from(row);
+        final uid = rowMap['user_id']?.toString() ?? '';
+        var pid = rowMap['product_id']?.toString() ?? '';
+        final unitId = rowMap['unit_id']?.toString() ?? '';
 
-          if (pid.isEmpty && unitId.isNotEmpty) {
-            try {
-              final qrRow = await _client
-                  .from('product_qr_labels')
-                  .select('product_id')
-                  .eq('qr_code', unitId)
-                  .maybeSingle();
-              if (qrRow != null && qrRow['product_id'] != null) {
-                pid = qrRow['product_id'].toString();
-              }
-            } catch (_) {}
-          }
-
-          Map<String, dynamic>? profile;
-          if (uid.isNotEmpty) {
-            try {
-              final p = await _client
-                  .from('profiles')
-                  .select('id, full_name, firm_name, phone, role')
-                  .eq('id', uid)
-                  .maybeSingle();
-              if (p != null) profile = Map<String, dynamic>.from(p);
-            } catch (_) {}
-          }
-
-          Map<String, dynamic>? product;
-          if (pid.isNotEmpty) {
-            try {
-              final pr = await _client
-                  .from('products')
-                  .select('id, name, product_code, model_number, category')
-                  .eq('id', pid)
-                  .maybeSingle();
-              if (pr != null) product = Map<String, dynamic>.from(pr);
-            } catch (_) {}
-          }
-
-          final displaySerial = unitId.isNotEmpty
-              ? unitId
-              : (product?['product_code']?.toString() ?? '');
-
-          final prodName = product?['name']?.toString() ??
-              (displaySerial.isNotEmpty ? displaySerial : '');
-
-          final claimNumber = rowMap['claim_number']?.toString() ?? '';
-
-          final combined = <String, dynamic>{
-            'id': rowMap['id'],
-            'claim_number': claimNumber,
-            'unit_id': unitId,
-            'user_id': uid,
-            'product_id': pid,
-            'claim_type': rowMap['claim_type'],
-            'description': rowMap['description'],
-            'contact_phone': rowMap['contact_phone'],
-            'status': rowMap['status'],
-            'admin_notes': rowMap['admin_notes'],
-            'created_at': rowMap['created_at'],
-            'updated_at': rowMap['updated_at'],
-            'serial_number': displaySerial,
-            'product_name': prodName,
-            'model_number': product?['model_number'] ?? product?['product_code'],
-            'category': product?['category'] ?? 'domestic',
-            'user_full_name': profile?['full_name'],
-            'user_company': profile?['firm_name'],
-            'user_phone': profile?['phone'] ?? rowMap['contact_phone'],
-            'user_role': profile?['role'],
-          };
-
-          return Success<WarrantyClaim?>(_mapDetailsToClaim(combined));
+        if (pid.isEmpty && unitId.isNotEmpty) {
+          try {
+            final qrRow = await _client
+                .from('product_qr_labels')
+                .select('product_id')
+                .eq('qr_code', unitId)
+                .maybeSingle();
+            if (qrRow != null && qrRow['product_id'] != null) {
+              pid = qrRow['product_id'].toString();
+            }
+          } catch (_) {}
         }
-      } catch (rowErr) {
-        AppLog.warn('Direct query for claim $claimId failed: $rowErr');
-      }
 
-      return Success<WarrantyClaim?>(localMatch);
+        Map<String, dynamic>? profile;
+        if (uid.isNotEmpty) {
+          try {
+            final p = await _client
+                .from('profiles')
+                .select('id, full_name, firm_name, phone, role')
+                .eq('id', uid)
+                .maybeSingle();
+            if (p != null) profile = Map<String, dynamic>.from(p);
+          } catch (_) {}
+        }
+
+        Map<String, dynamic>? product;
+        if (pid.isNotEmpty) {
+          try {
+            final pr = await _client
+                .from('products')
+                .select('id, name, product_code, model_number, category')
+                .eq('id', pid)
+                .maybeSingle();
+            if (pr != null) product = Map<String, dynamic>.from(pr);
+          } catch (_) {}
+        }
+
+        final displaySerial = unitId.isNotEmpty
+            ? unitId
+            : (product?['product_code']?.toString() ?? '');
+
+        final prodName = product?['name']?.toString() ??
+            (displaySerial.isNotEmpty ? displaySerial : '');
+
+        final claimNumber = rowMap['claim_number']?.toString() ?? '';
+
+        final combined = <String, dynamic>{
+          'id': rowMap['id'],
+          'claim_number': claimNumber,
+          'unit_id': unitId,
+          'user_id': uid,
+          'product_id': pid,
+          'claim_type': rowMap['claim_type'],
+          'description': rowMap['description'],
+          'contact_phone': rowMap['contact_phone'],
+          'status': rowMap['status'],
+          'admin_notes': rowMap['admin_notes'],
+          'created_at': rowMap['created_at'],
+          'updated_at': rowMap['updated_at'],
+          'serial_number': displaySerial,
+          'product_name': prodName,
+          'model_number': product?['model_number'] ?? product?['product_code'],
+          'category': product?['category'] ?? 'domestic',
+          'user_full_name': profile?['full_name'],
+          'user_company': profile?['firm_name'],
+          'user_phone': profile?['phone'] ?? rowMap['contact_phone'],
+          'user_role': profile?['role'],
+        };
+
+        return Success<WarrantyClaim?>(_mapDetailsToClaim(combined));
+      }
+      return const Success<WarrantyClaim?>(null);
     } on Object catch (error, stackTrace) {
       return ResultFailure<WarrantyClaim?>(_map(error, stackTrace));
     }
@@ -415,19 +412,29 @@ class SupabaseWarrantyClaimRepository implements WarrantyClaimRepository {
         updateData['admin_notes'] = adminNotes;
       }
 
-      try {
-        await _client.from('warranty_claims').update(updateData).eq('id', claimId);
-      } catch (updateErr) {
-        AppLog.warn('Update claim status DB write error: $updateErr');
+      if (status == WarrantyClaimStatus.pending) {
+        final current = await _client.from('warranty_claims')
+            .select('status').eq('id', claimId).single();
+        // Editing notes must not reset an in-progress repair to submitted.
+        if (_displayStatus(current['status'] as String?) == status.name) {
+          updateData.remove('status');
+        }
       }
 
-      final idx = _inMemoryClaims.indexWhere((c) => c.id == claimId);
-      if (idx != -1) {
-        _inMemoryClaims[idx] = _inMemoryClaims[idx].copyWith(
-          status: status,
-          adminNotes: adminNotes ?? _inMemoryClaims[idx].adminNotes,
-          updatedAt: DateTime.now(),
-        );
+      Future<void> update() async {
+        await _client.from('warranty_claims').update(updateData)
+            .eq('id', claimId).select('id').single();
+      }
+
+      try {
+        await update();
+      } on PostgrestException catch (error) {
+        final names = _wireStatuses(status);
+        if (error.code != '23514' ||
+            !error.message.contains('warranty_claims_status_check') ||
+            !updateData.containsKey('status') || names.length < 2) rethrow;
+        updateData['status'] = names[1];
+        await update();
       }
 
       return const Success<void>(null);
@@ -438,7 +445,7 @@ class SupabaseWarrantyClaimRepository implements WarrantyClaimRepository {
 
   Map<String, dynamic> sanitizeClaimJson(Map<String, dynamic> raw) {
     final nowIso = DateTime.now().toIso8601String();
-    final serial = raw['serial_number']?.toString() ?? raw['unit_id']?.toString() ?? '';
+    final serial = raw['unit_id']?.toString() ?? raw['serial_number']?.toString() ?? '';
     final claimNum = raw['claim_number']?.toString() ?? '';
 
     return <String, dynamic>{
@@ -449,7 +456,7 @@ class SupabaseWarrantyClaimRepository implements WarrantyClaimRepository {
       'claim_type': raw['claim_type']?.toString() ?? 'Warranty Claim',
       'description': raw['description']?.toString() ?? '',
       'contact_phone': raw['contact_phone']?.toString() ?? '',
-      'status': raw['status']?.toString() ?? 'pending',
+      'status': _displayStatus(raw['status']?.toString()),
       'admin_notes': raw['admin_notes']?.toString(),
       'created_at': raw['created_at']?.toString() ?? nowIso,
       'updated_at': raw['updated_at']?.toString() ?? nowIso,

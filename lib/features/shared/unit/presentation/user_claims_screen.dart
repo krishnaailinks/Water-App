@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/errors/app_failure.dart';
+import '../../../../core/widgets/app_error_state.dart';
 import '../../../../core/extensions/build_context_x.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -38,7 +40,7 @@ class _UserWarrantyClaimsScreenState
         .fetchClaims(userId: userId)
         .then((res) => res.fold(
               onSuccess: (claims) => claims,
-              onFailure: (_) => <WarrantyClaim>[],
+              onFailure: (failure) => throw failure,
             ));
   }
 
@@ -69,6 +71,14 @@ class _UserWarrantyClaimsScreenState
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
+          }
+
+          if (snapshot.hasError) {
+            final error = snapshot.error;
+            return AppErrorState(
+              failure: error is AppFailure ? error : UnexpectedFailure(cause: error),
+              onRetry: () => setState(_loadClaims),
+            );
           }
 
           final claims = snapshot.data ?? <WarrantyClaim>[];

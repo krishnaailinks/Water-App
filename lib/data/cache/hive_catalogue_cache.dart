@@ -7,8 +7,10 @@ import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/utils/app_logger.dart';
+import '../../domain/enums/account_status.dart';
 import '../../domain/models/catalogue_snapshot.dart';
 import '../../domain/repositories/catalogue_cache.dart';
+import '../../features/auth/application/session_controller.dart';
 
 part 'hive_catalogue_cache.g.dart';
 
@@ -27,13 +29,44 @@ part 'hive_catalogue_cache.g.dart';
 ///   never cleared by "clear cache".
 class HiveCatalogueCache implements CatalogueCache {
   /// Creates a cache. Call [initialise] before any other method.
-  HiveCatalogueCache();
+  HiveCatalogueCache()
+      : _snapshotKey = 'snapshot:guest',
+        _savedKey = 'saved:guest';
+
+  HiveCatalogueCache._scoped(
+    HiveCatalogueCache source,
+    this._snapshotKey,
+    this._savedKey,
+  )   : _catalogue = source._catalogue,
+        _images = source._images,
+        _saved = source._saved;
+
+  /// A new view of the already-open boxes, fixed for the request's lifetime.
+  /// A role change invalidates prices but keeps that dealer's shortlist.
+  /// Never guess the owner of old unscoped entries on a shared phone.
+  HiveCatalogueCache forSession(SessionState? session) => switch (session) {
+        SessionSignedOut() => HiveCatalogueCache._scoped(
+            this,
+            'snapshot:guest',
+            'saved:guest',
+          ),
+        SessionSignedIn(:final profile)
+            when profile.status == AccountStatus.approved =>
+          HiveCatalogueCache._scoped(
+            this,
+            'snapshot:${profile.id}:${profile.role.name}',
+            'saved:${profile.id}',
+          ),
+        // No price data while a profile is loading, unavailable or blocked.
+        _ => HiveCatalogueCache(),
+      };
 
   static const String _catalogueBox = 'catalogue';
   static const String _imageBox = 'catalogue_images';
   static const String _savedBox = 'saved_products';
 
-  static const String _snapshotKey = 'snapshot';
+  final String _snapshotKey;
+  final String _savedKey;
 
   Box<String>? _catalogue;
   Box<Uint8List>? _images;
@@ -86,29 +119,31 @@ class HiveCatalogueCache implements CatalogueCache {
   }
 
   @override
-  List<String> readSavedCodes() =>
-      _saved?.values.toList(growable: false) ?? const <String>[];
+  List<String> readSavedCodes() {
+    final raw = _saved?.get(_savedKey);
+    if (raw == null) return const <String>[];
+    try {
+      return List<String>.from(jsonDecode(raw) as List);
+    } on Object catch (error, stackTrace) {
+      AppLog.warn('Unreadable saved product list', error, stackTrace);
+      return const <String>[];
+    }
+  }
 
   @override
   Future<void> addSavedCode(String productCode) async {
-    if (_saved == null || _saved!.values.contains(productCode)) {
+    final codes = readSavedCodes();
+    if (codes.contains(productCode)) {
       return;
     }
-    // Auto-incrementing keys preserve the order the dealer saved things in,
-    // which is the order a quotation reads best in.
-    await _saved!.add(productCode);
+    await _saved?.put(_savedKey, jsonEncode([...codes, productCode]));
   }
 
   @override
   Future<void> removeSavedCode(String productCode) async {
-    final box = _saved;
-    if (box == null) {
-      return;
-    }
-    final keys = box.keys
-        .where((dynamic key) => box.get(key) == productCode)
-        .toList(growable: false);
-    await box.deleteAll(keys);
+    final codes =
+        readSavedCodes().where((code) => code != productCode).toList();
+    await _saved?.put(_savedKey, jsonEncode(codes));
   }
 
   @override
@@ -126,7 +161,7 @@ class HiveCatalogueCache implements CatalogueCache {
 
   @override
   Future<void> clearCachedCatalogue() async {
-    await _catalogue?.clear();
+    await _catalogue?.delete(_snapshotKey);
     await _images?.clear();
   }
 
@@ -152,4 +187,5 @@ CatalogueCache catalogueCache(Ref<CatalogueCache> ref) =>
 @riverpod
 CatalogueSnapshot? cachedCatalogueSnapshot(
   Ref<CatalogueSnapshot?> ref,
-) => ref.watch(catalogueCacheProvider).readCatalogue();
+) =>
+    ref.watch(catalogueCacheProvider).readCatalogue();

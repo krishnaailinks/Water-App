@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
-import 'package:path_provider/path_provider.dart';
-
 import '../../../../core/errors/app_failure.dart';
 import '../../../../core/extensions/build_context_x.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -34,7 +32,9 @@ class ManageBannersScreen extends ConsumerStatefulWidget {
 class _ManageBannersScreenState extends ConsumerState<ManageBannersScreen> {
   bool _isProcessing = false;
 
-  Future<void> _addBanner() async {
+  Future<void> _pickBanner([DashboardBanner? banner]) async {
+    if (_isProcessing) return;
+    setState(() => _isProcessing = true);
     final l10n = context.l10n;
     try {
       final picked = await ImagePicker().pickImage(
@@ -42,84 +42,32 @@ class _ManageBannersScreenState extends ConsumerState<ManageBannersScreen> {
         maxWidth: 3000,
         maxHeight: 3000,
       );
-      if (picked == null) return;
+      if (!mounted || picked == null) return;
 
-      setState(() {
-        _isProcessing = true;
-      });
-
-      final appDir = await getApplicationDocumentsDirectory();
-      final bannerDir = Directory('${appDir.path}/banners');
-      if (!await bannerDir.exists()) {
-        await bannerDir.create(recursive: true);
+      // The repository compresses and uploads immediately. Keep the original
+      // in the picker's cache instead of accumulating copies in Documents.
+      final controller = ref.read(adminBannersControllerProvider.notifier);
+      final file = File(picked.path);
+      if (banner == null) {
+        await controller.addBanner(imageFile: file);
+      } else {
+        await controller.replaceImage(
+          bannerId: banner.id,
+          oldStoragePath: banner.storagePath,
+          newImageFile: file,
+        );
       }
-      final fileName = 'banner_${DateTime.now().millisecondsSinceEpoch}.jpg';
-      final savedFile = await File(picked.path).copy('${bannerDir.path}/$fileName');
-
-      await ref
-          .read(adminBannersControllerProvider.notifier)
-          .addBanner(imageFile: savedFile);
-
       if (mounted) {
         AppSnackbar.show(context, l10n.bannerUploadSuccess);
       }
     } catch (error, stackTrace) {
-      AppLog.error('Failed to add banner', error, stackTrace);
+      AppLog.error('Failed to upload banner image', error, stackTrace);
       if (mounted) {
         AppSnackbar.error(context, l10n.errorGenericTitle);
       }
     } finally {
       if (mounted) {
-        setState(() {
-          _isProcessing = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _replaceImage(DashboardBanner banner) async {
-    final l10n = context.l10n;
-    try {
-      final picked = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 3000,
-        maxHeight: 3000,
-      );
-      if (picked == null) return;
-
-      setState(() {
-        _isProcessing = true;
-      });
-
-      final appDir = await getApplicationDocumentsDirectory();
-      final bannerDir = Directory('${appDir.path}/banners');
-      if (!await bannerDir.exists()) {
-        await bannerDir.create(recursive: true);
-      }
-      final fileName = 'banner_${DateTime.now().millisecondsSinceEpoch}.jpg';
-      final savedFile = await File(picked.path).copy('${bannerDir.path}/$fileName');
-
-      await ref
-          .read(adminBannersControllerProvider.notifier)
-          .replaceImage(
-            bannerId: banner.id,
-            oldStoragePath: banner.storagePath,
-            newImageFile: savedFile,
-          );
-
-      if (mounted) {
-        AppSnackbar.show(context, l10n.bannerUploadSuccess);
-      }
-    } catch (error, stackTrace) {
-      AppLog.error('Failed to replace banner image', error, stackTrace);
-      if (mounted) {
-        AppSnackbar.error(context, l10n.errorGenericTitle);
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isProcessing = false;
-        });
+        setState(() => _isProcessing = false);
       }
     }
   }
@@ -193,7 +141,7 @@ class _ManageBannersScreenState extends ConsumerState<ManageBannersScreen> {
                 title: l10n.bannerEmptyTitle,
                 message: l10n.bannerEmptyBody,
                 actionLabel: l10n.actionAddBanner,
-                onAction: _isProcessing ? null : _addBanner,
+                onAction: _isProcessing ? null : _pickBanner,
               );
             }
 
@@ -226,7 +174,7 @@ class _ManageBannersScreenState extends ConsumerState<ManageBannersScreen> {
                     onToggleActive: (bool val) => ref
                         .read(adminBannersControllerProvider.notifier)
                         .toggleStatus(banner.id, val),
-                    onReplace: () => _replaceImage(banner),
+                    onReplace: () => _pickBanner(banner),
                     onDelete: () => _confirmDelete(banner),
                   );
                 }),
@@ -239,7 +187,7 @@ class _ManageBannersScreenState extends ConsumerState<ManageBannersScreen> {
       floatingActionButton: state.maybeWhen(
         data: (banners) => banners.isNotEmpty
             ? FloatingActionButton.extended(
-                onPressed: _isProcessing ? null : _addBanner,
+                onPressed: _isProcessing ? null : _pickBanner,
                 icon: const Icon(Icons.add_a_photo_outlined, color: Colors.white),
                 label: Text(
                   l10n.actionAddBanner,

@@ -31,24 +31,23 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   Stream<String?> get userIdChanges => _client.auth.onAuthStateChange.transform(
-    StreamTransformer<AuthState, String?>.fromHandlers(
-      handleData: (AuthState state, EventSink<String?> sink) =>
-          sink.add(state.session?.user.id),
-      handleError:
-          (Object error, StackTrace stackTrace, EventSink<String?> sink) {
-            // A failed token refresh arrives here. Treat it as a sign-out so
-            // the router sends the user to login rather than leaving them on a
-            // screen whose queries will all fail.
+        StreamTransformer<AuthState, String?>.fromHandlers(
+          handleData: (AuthState state, EventSink<String?> sink) =>
+              sink.add(state.session?.user.id),
+          handleError:
+              (Object error, StackTrace stackTrace, EventSink<String?> sink) {
+            // GoTrue emits signedOut after revocation. Stream errors also
+            // include temporary connection failures during refresh. Keep
+            // the SDK's actual session rather than clearing it on signal loss.
             AppLog.warn(
-              'Authentication stream failed; treating session as ended',
+              'Authentication refresh failed',
               error,
               stackTrace,
             );
-            unawaited(_client.auth.signOut());
-            sink.add(null);
+            sink.add(currentUserId);
           },
-    ),
-  );
+        ),
+      );
 
   @override
   Future<Result<void>> signIn({

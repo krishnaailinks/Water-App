@@ -40,7 +40,7 @@ class AppEmptyState extends StatelessWidget {
     final theme = Theme.of(context);
 
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(Spacing.x6),
         child: Column(
           mainAxisSize: MainAxisSize.min,

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../../../core/extensions/build_context_x.dart';
 import '../../../../../core/theme/app_colors.dart';
@@ -11,7 +10,6 @@ import '../../../../../core/theme/app_spacing.dart';
 import '../../../../../core/utils/product_code.dart';
 import '../../../../../core/widgets/app_button.dart';
 import '../../../../../core/widgets/app_text_field.dart';
-import '../../../../../domain/models/catalog_product.dart';
 import '../../application/scanner_controller.dart';
 
 /// Typing a product code when the camera cannot read it.
@@ -25,9 +23,9 @@ class ManualEntrySheet extends ConsumerStatefulWidget {
   /// Creates the sheet.
   const ManualEntrySheet({super.key});
 
-  /// Opens the sheet, returning the product the typed code resolved to.
-  static Future<CatalogProduct?> show(BuildContext context) =>
-      showModalBottomSheet<CatalogProduct>(
+  /// Opens the sheet, returning the resolved product or individual unit.
+  static Future<ScanOutcome?> show(BuildContext context) =>
+      showModalBottomSheet<ScanOutcome>(
         context: context,
         isScrollControlled: true,
         builder: (_) => const ManualEntrySheet(),
@@ -73,25 +71,18 @@ class _ManualEntrySheetState extends ConsumerState<ManualEntrySheet> {
       _isSubmitting = true;
     });
 
-    final outcome = await ref
-        .read(scannerControllerProvider.notifier)
-        .resolve(code);
+    final outcome =
+        await ref.read(scannerControllerProvider.notifier).resolve(code);
 
     if (!mounted) {
       return;
     }
 
     switch (outcome) {
-      case ScanMatched(:final product):
-        // The sheet hands the product back rather than navigating itself, so
-        // the scan is logged and the route pushed in exactly one place no
-        // matter which way the code arrived.
-        Navigator.of(context).pop(product);
-      case ScanUnitMatched(:final unit):
-        if (mounted) {
-          Navigator.of(context).pop();
-          context.push('/unit/${unit.serialNumber}');
-        }
+      case ScanMatched() || ScanUnitMatched():
+        // Navigate from the scanner after this sheet has closed, so the
+        // live camera stays paused until the detail screen closes.
+        Navigator.of(context).pop(outcome);
       case ScanRejected(:final reason):
         unawaited(HapticFeedback.heavyImpact());
         setState(() {
@@ -135,7 +126,7 @@ class _ManualEntrySheetState extends ConsumerState<ManualEntrySheet> {
                 hint: l10n.scanManualHint,
                 helperText: l10n.scanManualHelp,
                 prefixIcon: Icons.qr_code_2_rounded,
-                maxLength: ProductCode.length,
+                maxLength: ProductCode.maxInputLength,
                 textCapitalization: TextCapitalization.characters,
                 textInputAction: TextInputAction.done,
                 inputFormatters: const <TextInputFormatter>[
@@ -194,8 +185,9 @@ class _UpperCaseFormatter extends TextInputFormatter {
   TextEditingValue formatEditUpdate(
     TextEditingValue oldValue,
     TextEditingValue newValue,
-  ) => TextEditingValue(
-    text: newValue.text.toUpperCase(),
-    selection: newValue.selection,
-  );
+  ) =>
+      TextEditingValue(
+        text: newValue.text.toUpperCase(),
+        selection: newValue.selection,
+      );
 }

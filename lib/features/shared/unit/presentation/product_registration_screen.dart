@@ -16,14 +16,8 @@ import '../../../../domain/models/product_lookup.dart';
 
 /// Screen for registering a physical RO machine unit by serial number (MWS-SN).
 ///
-/// The user arrives here from:
-///   1. The Scanner tab "Register Product" action tile — which switches the
-///      scanner to MWS-SN mode and passes the scanned serial via [initialSerial].
-///   2. The Account screen "My Registrations" button, where the form opens
-///      first and the user can scan from inside the form via the scan icon
-///      button, which pushes [AppRoutes.serialScanRegister] as a full-screen
-///      scanner route. The serial comes back via the URI query parameter
-///      'serialNumber' when the route is revisited.
+/// The scanner tab can prefill [initialSerial]. Opening the scanner from
+/// this form returns a serial to the existing form, preserving other entries.
 class ProductRegistrationScreen extends ConsumerStatefulWidget {
   /// Creates product registration screen.
   const ProductRegistrationScreen({
@@ -52,6 +46,7 @@ class _ProductRegistrationScreenState
   final _invoiceController = TextEditingController();
   DateTime _installationDate = DateTime.now();
 
+  int _lookupId = 0;
   bool _isSearching = false;
   bool _isSubmitting = false;
   ProductLookup? _foundUnit;
@@ -64,7 +59,7 @@ class _ProductRegistrationScreenState
     if (widget.initialSerial != null &&
         widget.initialSerial!.trim().isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _lookupUnit(widget.initialSerial!.trim());
+        if (mounted) _lookupUnit(_serialController.text);
       });
     }
   }
@@ -82,9 +77,23 @@ class _ProductRegistrationScreenState
     super.dispose();
   }
 
+  // A late response for a previous scan must never attach the form to
+  // a different physical unit, even when the customer retypes the same code.
+  void _serialEdited(String _) {
+    _lookupId++;
+    if (_foundUnit != null || _isSearching || _searchError != null) {
+      setState(() {
+        _isSearching = false;
+        _foundUnit = null;
+        _searchError = null;
+      });
+    }
+  }
+
   Future<void> _lookupUnit(String serial) async {
     final clean = serial.trim().toUpperCase();
-    if (clean.isEmpty) return;
+    if (clean.isEmpty || _isSubmitting) return;
+    final requestId = ++_lookupId;
 
     setState(() {
       _isSearching = true;
@@ -95,7 +104,7 @@ class _ProductRegistrationScreenState
     final repository = ref.read(productRegistrationRepositoryProvider);
     final result = await repository.findProductByBarcode(clean);
 
-    if (!mounted) return;
+    if (!mounted || requestId != _lookupId) return;
 
     result.fold(
       onSuccess: (unit) {
@@ -113,7 +122,7 @@ class _ProductRegistrationScreenState
         setState(() {
           _isSearching = false;
           _foundUnit = null;
-          _searchError = 'Failed to find product: ${failure.toString()}';
+          _searchError = 'Failed to find product: ${failure.message(context.l10n)}';
         });
       },
     );
@@ -126,7 +135,7 @@ class _ProductRegistrationScreenState
       firstDate: DateTime(2020),
       lastDate: DateTime.now(),
     );
-    if (picked != null) {
+    if (mounted && picked != null) {
       setState(() {
         _installationDate = picked;
       });
@@ -134,6 +143,7 @@ class _ProductRegistrationScreenState
   }
 
   Future<void> _submitRegistration() async {
+    if (_isSubmitting || _isSearching) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     final unit = _foundUnit;
@@ -143,7 +153,7 @@ class _ProductRegistrationScreenState
       return;
     }
 
-    if (unit.registration != null) {
+    if (unit.registration != null || unit.status == 'registered') {
       AppSnackbar.error(context, 'This unit is already registered!');
       return;
     }
@@ -197,12 +207,16 @@ class _ProductRegistrationScreenState
 
   /// Opens the dedicated serial-scanner route.
   Future<void> _openSerialScanner() async {
-    await context.push<void>(AppRoutes.serialScanRegister);
+    final serial = await context.push<String>(AppRoutes.serialScanRegister);
+    if (!mounted || serial == null || serial.trim().isEmpty) return;
+    _serialController.text = serial;
+    await _lookupUnit(serial);
   }
 
   @override
   Widget build(BuildContext context) {
-    final isAlreadyRegistered = _foundUnit?.registration != null;
+    final registration = _foundUnit?.registration;
+    final isAlreadyRegistered = registration != null || _foundUnit?.status == 'registered';
 
     return Scaffold(
       appBar: AppBar(
@@ -250,7 +264,7 @@ class _ProductRegistrationScreenState
                       AppButton(
                         label: 'Scan Physical Unit QR',
                         icon: Icons.qr_code_scanner_rounded,
-                        onPressed: _isSearching ? null : _openSerialScanner,
+                        onPressed: _isSearching || _isSubmitting ? null : _openSerialScanner,
                       ),
 
                       const SizedBox(height: Spacing.x3),
@@ -262,6 +276,8 @@ class _ProductRegistrationScreenState
                           Expanded(
                             child: TextFormField(
                               controller: _serialController,
+                              enabled: !_isSubmitting,
+                              onChanged: _serialEdited,
                               textCapitalization: TextCapitalization.characters,
                               decoration: const InputDecoration(
                                 labelText: 'Physical Unit Serial (MWS-SN-...)',
@@ -286,7 +302,7 @@ class _ProductRegistrationScreenState
                                 backgroundColor: AppColors.primary,
                                 foregroundColor: Colors.white,
                               ),
-                              onPressed: _isSearching
+                              onPressed: _isSearching || _isSubmitting
                                   ? null
                                   : () =>
                                       _lookupUnit(_serialController.text),
@@ -451,21 +467,23 @@ class _ProductRegistrationScreenState
                           ),
                         ],
                       ),
-                      const SizedBox(height: Spacing.x2),
-                      Text(
-                        'Registered to: ${_foundUnit!.registration!.customerName}',
-                        style: context.textTheme.bodyMedium,
-                      ),
-                      Text(
-                        'Phone: ${_foundUnit!.registration!.customerPhone}',
-                        style: context.textTheme.bodySmall
-                            ?.copyWith(color: Colors.grey.shade700),
-                      ),
-                      Text(
-                        'Date: ${_foundUnit!.registration!.installationDate.day}/${_foundUnit!.registration!.installationDate.month}/${_foundUnit!.registration!.installationDate.year}',
-                        style: context.textTheme.bodySmall
-                            ?.copyWith(color: Colors.grey.shade700),
-                      ),
+                      if (registration != null) ...<Widget>[
+                        const SizedBox(height: Spacing.x2),
+                        Text(
+                          'Registered to: ${registration.customerName}',
+                          style: context.textTheme.bodyMedium,
+                        ),
+                        Text(
+                          'Phone: ${registration.customerPhone}',
+                          style: context.textTheme.bodySmall
+                              ?.copyWith(color: Colors.grey.shade700),
+                        ),
+                        Text(
+                          'Date: ${registration.installationDate.day}/${registration.installationDate.month}/${registration.installationDate.year}',
+                          style: context.textTheme.bodySmall
+                              ?.copyWith(color: Colors.grey.shade700),
+                        ),
+                      ],
                     ],
                   ),
                 ),

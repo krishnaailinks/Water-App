@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:ui' show Size;
 
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/utils/app_logger.dart';
@@ -32,6 +34,9 @@ enum ScannerPermission {
 
   /// Refused for good, or blocked by policy. Only Settings can undo it.
   permanentlyDenied,
+
+  /// Camera initialization failed. A retry can create a new controller.
+  failed,
 }
 
 /// Why a code could not be turned into a product.
@@ -54,10 +59,10 @@ enum ScanRejection {
 extension ScanRejectionMessage on ScanRejection {
   /// Localised explanation of why the code was refused.
   String message(AppLocalizations l10n) => switch (this) {
-    ScanRejection.invalidCode => l10n.scanInvalidCode,
-    ScanRejection.unknownCode => l10n.scanUnknownCode,
-    ScanRejection.lookupFailed => l10n.scanLookupFailed,
-  };
+        ScanRejection.invalidCode => l10n.scanInvalidCode,
+        ScanRejection.unknownCode => l10n.scanUnknownCode,
+        ScanRejection.lookupFailed => l10n.scanLookupFailed,
+      };
 }
 
 /// The synchronous verdict on one camera detection.
@@ -191,7 +196,31 @@ class ScannerController extends _$ScannerController {
 
   MobileScannerController? _camera;
   String? _lastRawValue;
-  bool _isStarting = false;
+  // Android has a single scanner texture, even across provider lifetimes.
+  // A stop during a pending start is otherwise a no-op in mobile_scanner.
+  static Future<void>? _pending;
+  static Future<void> get _cameraOperations => _pending ?? Future<void>.value();
+  Object? _owner;
+  int _generation = 0;
+
+  bool ownsCamera(Object owner) => !_isDisposed && identical(_owner, owner);
+
+  Future<void> _enqueue(Future<void> Function() action) {
+    late final Future<void> operation;
+    operation = _cameraOperations.then((_) async {
+      try {
+        await action();
+      } catch (error, stackTrace) {
+        AppLog.warn('Scanner operation failed', error, stackTrace);
+        if (!_isDisposed && _owner != null) {
+          state = const ScannerState(permission: ScannerPermission.failed);
+        }
+      } finally {
+        if (identical(_pending, operation)) _pending = null;
+      }
+    });
+    return _pending = operation;
+  }
 
   /// Whether this provider has been torn down.
   ///
@@ -206,47 +235,37 @@ class ScannerController extends _$ScannerController {
     _isDisposed = false;
     ref.onDispose(() {
       _isDisposed = true;
-      _releaseCamera();
+      _owner = null;
+      unawaited(_enqueue(_releaseCamera));
     });
     return const ScannerState();
   }
 
-  /// Asks for camera access and starts the preview if it is granted.
-  ///
-  /// Safe to call whenever the screen becomes visible: an already-running
-  /// camera is left alone, and an already-granted permission does not prompt.
-  Future<void> startCamera() async {
-    // Two activations can arrive together, the tab becoming visible at the
-    // same moment the app resumes, and a second permission request while the
-    // first dialog is still up is how you get a prompt the user cannot answer.
-    if (_isStarting) {
-      return;
-    }
-    _isStarting = true;
-    try {
-      await _start();
-    } finally {
-      _isStarting = false;
-    }
+  /// Only the most recently visible scanner may use the camera. A hidden
+  /// dealer tab and a pushed full-screen serial scanner can both be mounted.
+  Future<void> startCamera(Object owner, {bool retry = false}) {
+    if (_isDisposed || (ownsCamera(owner) && !retry)) return _cameraOperations;
+
+    _owner = owner;
+    final generation = ++_generation;
+    return _enqueue(() async {
+      if (!ownsCamera(owner) || generation != _generation) return;
+      if (retry || _camera?.value.error != null) {
+        state = const ScannerState();
+        await _releaseCamera();
+        if (!ownsCamera(owner) || generation != _generation) return;
+      }
+      await _start(generation);
+    });
   }
 
-  /// Stops the preview and hands the camera back to the system.
-  ///
-  /// The last-seen code is kept on purpose: coming back from the product
-  /// screen must not count as never having seen that label.
-  Future<void> stopCamera() async {
-    final camera = _camera;
-    if (camera == null) {
-      return;
-    }
-    try {
-      await camera.stop();
-    } on Object catch (error, stackTrace) {
-      // Every caller is fire and forget, so an exception raised here would
-      // land as an unhandled error rather than anywhere a dealer could act on
-      // it. Failing to release the camera costs battery, nothing more.
-      AppLog.warn('Camera could not be stopped', error, stackTrace);
-    }
+  Future<void> stopCamera(Object owner) {
+    if (!ownsCamera(owner)) return _cameraOperations;
+    _owner = null;
+    _generation++;
+    return _enqueue(() async {
+      await _camera?.stop();
+    });
   }
 
   /// Re-enables scanning after the screen comes back to the front.
@@ -259,19 +278,6 @@ class ScannerController extends _$ScannerController {
     }
   }
 
-  /// Throws a failed camera away and starts a fresh one.
-  ///
-  /// A retry cannot be another start: the controller latches the failure that
-  /// stopped it, and a latched permission refusal makes every later start a
-  /// silent no-op.
-  Future<void> retryCamera() async {
-    final failed = _camera;
-    _camera = null;
-    state = const ScannerState();
-    await failed?.dispose();
-    await startCamera();
-  }
-
   /// Turns the torch on or off, ignoring the request when it cannot apply.
   Future<void> toggleTorch() async {
     final camera = _camera;
@@ -280,7 +286,7 @@ class ScannerController extends _$ScannerController {
     }
     try {
       await camera.toggleTorch();
-    } on MobileScannerException catch (error, stackTrace) {
+    } on Object catch (error, stackTrace) {
       // A torch that will not light is not worth an error dialog over a live
       // camera: the dealer can already see whether the scene got brighter.
       AppLog.warn('Torch could not be toggled', error, stackTrace);
@@ -288,17 +294,16 @@ class ScannerController extends _$ScannerController {
   }
 
   /// Swaps to the other camera, ignoring the request when it cannot apply.
-  Future<void> switchCamera() async {
-    final camera = _camera;
-    if (camera == null || !camera.value.isRunning) {
-      return;
-    }
-    try {
-      await camera.switchCamera();
-    } on MobileScannerException catch (error, stackTrace) {
-      AppLog.warn('Camera could not be switched', error, stackTrace);
-    }
-  }
+  Future<void> switchCamera(Object owner) => _enqueue(() async {
+        final camera = _camera;
+        if (!ownsCamera(owner) || camera == null || !camera.value.isRunning) {
+          return;
+        }
+        await camera.switchCamera();
+        if (ownsCamera(owner) && !camera.value.isRunning) {
+          state = const ScannerState(permission: ScannerPermission.failed);
+        }
+      });
 
   /// Decides, synchronously, what to do with one detection.
   ///
@@ -350,9 +355,14 @@ class ScannerController extends _$ScannerController {
     }
 
     state = state.copyWith(isResolving: true);
-    final outcome = await ref
-        .read(productLookupControllerProvider.notifier)
-        .lookup(code);
+    final LookupOutcome outcome;
+    try {
+      outcome =
+          await ref.read(productLookupControllerProvider.notifier).lookup(code);
+    } catch (error, stackTrace) {
+      AppLog.warn('Scanner lookup failed', error, stackTrace);
+      return _reject(ScanRejection.lookupFailed);
+    }
 
     switch (outcome) {
       case LookupFound(:final product):
@@ -423,51 +433,48 @@ class ScannerController extends _$ScannerController {
     );
   }
 
-  Future<void> _start() async {
-    final permission = switch (await MediaPermissions.request(
-      MediaSource.camera,
-    )) {
-      MediaPermissionResult.granted => ScannerPermission.granted,
-      MediaPermissionResult.denied => ScannerPermission.denied,
-      MediaPermissionResult.permanentlyDenied =>
-        ScannerPermission.permanentlyDenied,
-    };
-
-    if (_isDisposed) {
-      return;
+  Future<void> _start(int generation) async {
+    // A system dialog itself pauses and resumes Android. Check status on
+    // resume instead of prompting again immediately after a denial.
+    final previous = state.permission;
+    final ScannerPermission permission;
+    if (previous == ScannerPermission.denied ||
+        previous == ScannerPermission.permanentlyDenied) {
+      permission = await Permission.camera.isGranted
+          ? ScannerPermission.granted
+          : previous;
+    } else {
+      permission = switch (await MediaPermissions.request(MediaSource.camera)) {
+        MediaPermissionResult.granted => ScannerPermission.granted,
+        MediaPermissionResult.denied => ScannerPermission.denied,
+        MediaPermissionResult.permanentlyDenied =>
+          ScannerPermission.permanentlyDenied,
+      };
     }
-
+    if (_isDisposed) return;
     if (permission != ScannerPermission.granted) {
-      state = state.copyWith(permission: permission);
-      // Access can be withdrawn from the settings screen while the app sits in
-      // the background, so a refusal has to take a running camera down too.
-      // The state goes first: the explanation should be on screen before the
-      // hardware round trip, not after it.
-      await stopCamera();
+      state = ScannerState(permission: permission);
+      await _releaseCamera();
       return;
     }
+    if (generation != _generation) return;
 
     final camera = _camera ??= MobileScannerController(
-      // The preview is started here, after the permission answer, rather
-      // than by the widget on mount: a start that races the OS dialog
-      // fails, latches its error, and leaves a dead black rectangle.
       autoStart: false,
-      detectionTimeoutMs: 250,
+      // Android defaults to 640x480, which loses narrow Code 128 bars.
+      cameraResolution: const Size(1280, 720),
       formats: _formats,
     );
-
+    await camera.start();
+    if (_isDisposed || generation != _generation) return;
+    // Some plugin failures are returned in value.error instead of thrown.
+    if (!camera.value.isRunning) {
+      AppLog.warn('Scanner did not start', camera.value.error);
+      state = const ScannerState(permission: ScannerPermission.failed);
+      return;
+    }
     state = ScannerState(permission: ScannerPermission.granted, camera: camera);
     resumeScanning();
-
-    try {
-      await camera.start();
-    } on MobileScannerException catch (error, stackTrace) {
-      // A start that fails for a camera reason is recorded on the controller's
-      // own value and drawn by the viewfinder. The one case that throws
-      // instead is a controller disposed while the permission dialog was up,
-      // which is the dealer leaving the tab: there is nobody left to tell.
-      AppLog.warn('Camera could not be started', error, stackTrace);
-    }
   }
 
   ScanOutcome _reject(ScanRejection reason) {
@@ -477,10 +484,15 @@ class ScannerController extends _$ScannerController {
     return ScanRejected(reason);
   }
 
-  void _releaseCamera() {
+  Future<void> _releaseCamera() async {
     final camera = _camera;
     _camera = null;
-    unawaited(camera?.dispose());
+    if (camera == null) return;
+    try {
+      await camera.stop();
+    } finally {
+      await camera.dispose();
+    }
   }
 
   /// The first barcode in [capture] that carries anything at all.
@@ -489,7 +501,7 @@ class ScannerController extends _$ScannerController {
   /// only half worked, which is not worth an error message.
   static String? _firstUsableValue(BarcodeCapture capture) {
     for (final barcode in capture.barcodes) {
-      final value = barcode.rawValue?.trim();
+      final value = (barcode.rawValue ?? barcode.displayValue)?.trim();
       if (value != null && value.isNotEmpty) {
         return value;
       }

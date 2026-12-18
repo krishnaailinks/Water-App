@@ -26,14 +26,20 @@ class SavedController extends _$SavedController {
     if (state.contains(productCode)) {
       return;
     }
-    await ref.read(catalogueCacheProvider).addSavedCode(productCode);
-    state = <String>[...state, productCode];
+    final cache = ref.read(catalogueCacheProvider);
+    await cache.addSavedCode(productCode);
+    if (identical(cache, ref.read(catalogueCacheProvider))) {
+      state = cache.readSavedCodes();
+    }
   }
 
   /// Removes a product from the list.
   Future<void> remove(String productCode) async {
-    await ref.read(catalogueCacheProvider).removeSavedCode(productCode);
-    state = state.where((String code) => code != productCode).toList();
+    final cache = ref.read(catalogueCacheProvider);
+    await cache.removeSavedCode(productCode);
+    if (identical(cache, ref.read(catalogueCacheProvider))) {
+      state = cache.readSavedCodes();
+    }
   }
 
   /// Adds or removes, returning true when the product ended up saved.
@@ -55,7 +61,7 @@ class SavedController extends _$SavedController {
 @riverpod
 List<CatalogProduct> savedProducts(Ref<List<CatalogProduct>> ref) {
   final codes = ref.watch(savedControllerProvider);
-  final catalogue = ref.watch(catalogueControllerProvider).valueOrNull;
+  final catalogue = ref.watch(catalogueControllerProvider).asData?.value;
   if (catalogue == null) {
     return const <CatalogProduct>[];
   }

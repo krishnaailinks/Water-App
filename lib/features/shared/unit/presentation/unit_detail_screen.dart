@@ -94,7 +94,7 @@ class UnitDetailScreen extends ConsumerWidget {
 }
 
 final _unitProvider =
-    FutureProvider.family<ProductLookup?, String>((ref, barcode) async {
+    FutureProvider.autoDispose.family<ProductLookup?, String>((ref, barcode) async {
   final repository = ref.watch(productRegistrationRepositoryProvider);
   final result = await repository.findProductByBarcode(barcode);
   return result.fold(
@@ -242,7 +242,7 @@ class _WarrantyDetailsCard extends StatelessWidget {
                       ? AppBadgeTone.danger
                       : AppBadgeTone.success,
                 )
-              else
+              else if (unit.status != 'registered')
                 AppBadge(
                   label: l10n.warrantyStatusUnactivated,
                   tone: AppBadgeTone.warning,
@@ -282,7 +282,7 @@ class _WarrantyDetailsCard extends StatelessWidget {
                 value: reg.invoiceNumber!,
               ),
             ],
-          ] else ...<Widget>[
+          ] else if (unit.status != 'registered') ...<Widget>[
             const SizedBox(height: Spacing.x3),
             Text(
               l10n.warrantyUnactivatedHelp,

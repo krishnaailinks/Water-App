@@ -18,6 +18,9 @@ abstract final class ProductCode {
   /// before any product exists.
   static const int length = 16;
 
+  /// Manual lookups also accept longer custom and physical-unit labels.
+  static const int maxInputLength = 60;
+
   static const String _alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
   static final RegExp _legacyPattern = RegExp(
@@ -56,7 +59,7 @@ abstract final class ProductCode {
     }
 
     final candidate = code.trim().toUpperCase();
-    if (candidate.length < 2 || candidate.length > 60) {
+    if (candidate.length < 2 || candidate.length > maxInputLength) {
       return false;
     }
 
@@ -78,8 +81,7 @@ abstract final class ProductCode {
       return false;
     }
     final candidate = code.trim().toUpperCase();
-    return candidate.startsWith('MWS-SN-') ||
-        _unitSerialPattern.hasMatch(candidate);
+    return _unitSerialPattern.hasMatch(candidate);
   }
 
   /// Normalises user input into the canonical form, or null if unusable.

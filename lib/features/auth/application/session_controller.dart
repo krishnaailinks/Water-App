@@ -52,9 +52,8 @@ class SessionController extends _$SessionController {
   Future<SessionState> build() async {
     final authState = ref.watch(authUserIdProvider);
     final repository = ref.watch(authRepositoryProvider);
-    final userId = authState.isLoading
-        ? repository.currentUserId
-        : authState.valueOrNull;
+    final userId =
+        authState.isLoading ? repository.currentUserId : authState.valueOrNull;
 
     if (userId == null) {
       return const SessionSignedOut();
@@ -64,7 +63,10 @@ class SessionController extends _$SessionController {
 
     return result.fold(
       onSuccess: SessionSignedIn.new,
-      onFailure: (failure) => const SessionSignedOut(),
+      // A failed profile read does not clear the Supabase session. Let the
+      // splash screen offer retry or sign-out instead of showing guest pages
+      // while requests are still authenticated as this dealer.
+      onFailure: (failure) => throw failure,
     );
   }
 
@@ -74,6 +76,11 @@ class SessionController extends _$SessionController {
   /// approved them without restarting the app, and after a failed load.
   Future<void> reload() async {
     ref.invalidateSelf();
-    await future;
+    try {
+      await future;
+    } catch (_) {
+      // The provider already exposes AsyncError to the splash screen. A
+      // background refresh must not throw a second, unhandled exception.
+    }
   }
 }

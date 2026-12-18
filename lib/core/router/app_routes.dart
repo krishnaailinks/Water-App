@@ -107,7 +107,7 @@ abstract final class AppRoutes {
   /// scanner has the code and nothing else, and because a code in a URL is
   /// something a dealer could read out over the phone.
   static String wholesalerProduct(String productCode) =>
-      '/wholesaler/product/$productCode';
+      '/wholesaler/product/${Uri.encodeComponent(productCode)}';
 
   /// Retailer catalogue tab.
   static const String retailerCatalogue = '/retailer/catalogue';
@@ -132,7 +132,7 @@ abstract final class AppRoutes {
   /// excluded from that test by hand, and the exclusion is exactly the kind of
   /// thing that rots.
   static String retailerProduct(String productCode) =>
-      '/retailer/product/$productCode';
+      '/retailer/product/${Uri.encodeComponent(productCode)}';
 
   /// Hidden design-system gallery. Not linked from any screen.
   static const String components = '/dev/components';
@@ -160,16 +160,10 @@ abstract final class AppRoutes {
 
   /// Full-screen serial scanner for the Register Product workflow.
   ///
-  /// Pushed from [ProductRegistrationScreen] when the user taps the scan
-  /// button inside the form. The scanner runs in ScanMode.registerProduct
-  /// and, on a valid MWS-SN scan, pushes [productRegistration] with the
-  /// serial as a query parameter.
+  /// Returns the scanned serial to the existing registration form.
   static const String serialScanRegister = '/scan-serial/register';
 
-  /// Full-screen serial scanner for the Claim/Warranty workflow.
-  ///
-  /// Same as [serialScanRegister] but runs in ScanMode.warrantyClaim and
-  /// pushes [warrantyClaim] on a successful MWS-SN scan.
+  /// Returns the scanned serial to the existing warranty form.
   static const String serialScanClaim = '/scan-serial/claim';
 
   /// Paths a signed-out user is allowed to sit on.
@@ -191,7 +185,8 @@ abstract final class AppRoutes {
   /// Whether [path] is accessible to an unauthenticated guest user.
   static bool isGuestPath(String path) {
     if (signedOutPaths.contains(path)) return true;
-    if (path.startsWith('/wholesaler/') || path.startsWith('/retailer/')) {
+    if (path.startsWith('/wholesaler/product/') ||
+        path.startsWith('/retailer/product/')) {
       return true;
     }
     if (path == wholesaler || path == retailer) return true;

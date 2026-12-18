@@ -158,13 +158,9 @@ class AdminBannersController extends _$AdminBannersController {
       title: title,
     );
 
-    await result.fold(
-      onSuccess: (_) => refresh(),
-      onFailure: (failure) async {
-        state = AsyncValue.error(failure, StackTrace.current);
-        await refresh();
-      },
-    );
+    await refresh();
+    final failure = result.failureOrNull;
+    if (failure != null) throw failure;
   }
 
   /// Replaces the image of an existing banner in Supabase.
@@ -181,13 +177,9 @@ class AdminBannersController extends _$AdminBannersController {
       newImageFile: newImageFile,
     );
 
-    await result.fold(
-      onSuccess: (_) => refresh(),
-      onFailure: (failure) async {
-        state = AsyncValue.error(failure, StackTrace.current);
-        await refresh();
-      },
-    );
+    await refresh();
+    final failure = result.failureOrNull;
+    if (failure != null) throw failure;
   }
 
   /// Toggles active status of a banner in Supabase.
@@ -245,12 +237,8 @@ class AdminBannersController extends _$AdminBannersController {
       storagePath: storagePath,
     );
 
-    await result.fold(
-      onSuccess: (_) => refresh(),
-      onFailure: (failure) async {
-        state = AsyncValue.error(failure, StackTrace.current);
-        await refresh();
-      },
-    );
+    await refresh();
+    final failure = result.failureOrNull;
+    if (failure != null) throw failure;
   }
 }

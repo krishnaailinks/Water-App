@@ -37,10 +37,5 @@ class Profile with _$Profile {
       _$ProfileFromJson(json);
 
   /// Whether this account may use the catalogue at all.
-  bool get isApproved => switch (role) {
-        UserRole.owner => true,
-        UserRole.wholesaler => status == AccountStatus.approved,
-        UserRole.retailer =>
-          status != AccountStatus.rejected && status != AccountStatus.suspended,
-      };
+  bool get isApproved => status == AccountStatus.approved;
 }

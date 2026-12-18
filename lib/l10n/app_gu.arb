@@ -646,6 +646,50 @@
   "scanFromGallery": "ગેલેરીમાંથી સ્કેન કરો",
   "scanNoQrFound": "આ ઇમેજમાં કોઈ QR કોડ મળ્યો નથી.",
   "scanMultipleQrFound": "એક કરતાં વધુ QR કોડ મળ્યા. કૃપા કરીને એક QR કોડ ધરાવતી ઇમેજ પસંદ કરો.",
-  "scanInvalidCode": "અમાન્ય કોડ."
+  "scanInvalidCode": "અમાન્ય કોડ.",
+  "complaintsTitle": "ફરિયાદો અને સહાય",
+  "complaintsSubtitle": "ફરિયાદ કે સર્વિસની વિનંતી નોંધાવો અને તેની સ્થિતિ જુઓ",
+  "complaintNewButton": "નવી ફરિયાદ",
+  "complaintFieldSubject": "વિષય",
+  "complaintFieldCategory": "ફરિયાદનો પ્રકાર",
+  "complaintFieldProduct": "સંબંધિત પ્રોડક્ટ (વૈકલ્પિક)",
+  "complaintFieldReference": "ઓર્ડર કે ઇન્વોઇસ નંબર (વૈકલ્પિક)",
+  "complaintFieldPriority": "અગ્રતા",
+  "complaintFieldDescription": "વિગત",
+  "complaintFieldAttachments": "જોડેલી ફાઇલો અને ફોટા",
+  "complaintAddPhoto": "ફોટો ઉમેરો",
+  "complaintSubmitButton": "ફરિયાદ નોંધાવો",
+  "complaintSubmittedTitle": "ફરિયાદ નોંધાઈ",
+  "complaintSubmittedBody": "તમારી ફરિયાદનો ટિકિટ નંબર {ticketNumber} છે.",
+  "@complaintSubmittedBody": {
+    "placeholders": {
+      "ticketNumber": {
+        "type": "String"
+      }
+    }
+  },
+  "complaintEmptyTitle": "કોઈ ફરિયાદ મળી નથી",
+  "complaintEmptyBody": "તમે હજી કોઈ ફરિયાદ નોંધાવી નથી.",
+  "complaintCategoryProductIssue": "પ્રોડક્ટમાં ખામી",
+  "complaintCategoryInstallationIssue": "ઇન્સ્ટોલેશનની સમસ્યા",
+  "complaintCategoryWarrantyIssue": "વોરંટીની સમસ્યા",
+  "complaintCategoryDeliveryIssue": "ડિલિવરીની સમસ્યા",
+  "complaintCategoryBillingIssue": "બિલની સમસ્યા",
+  "complaintCategoryTechnicalIssue": "ટેક્નિકલ સમસ્યા",
+  "complaintCategoryOther": "અન્ય",
+  "complaintPriorityLow": "ઓછી",
+  "complaintPriorityMedium": "મધ્યમ",
+  "complaintPriorityHigh": "ઉચ્ચ",
+  "complaintPriorityUrgent": "તાત્કાલિક",
+  "complaintStatusOpen": "ખુલ્લી",
+  "complaintStatusInProgress": "કાર્યવાહી ચાલુ છે",
+  "complaintStatusResolved": "ઉકેલાઈ",
+  "complaintStatusClosed": "બંધ",
+  "complaintMessagesHeader": "અપડેટ અને સંદેશા",
+  "complaintAddMessageHint": "સંદેશ કે જવાબ લખો…",
+  "complaintSendButton": "મોકલો",
+  "complaintInternalNoteLabel": "આંતરિક નોંધ (ફક્ત માલિક માટે)",
+  "ownerComplaintsTitle": "ફરિયાદોનું સંચાલન",
+  "ownerComplaintsSubtitle": "ડીલરોની સર્વિસ ટિકિટ જુઓ અને જવાબ આપો"
 }
 

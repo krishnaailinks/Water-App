@@ -1,16 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- CAMERA is for the QR and barcode scanner, which draws a live preview
-         in-app; MediaStore's camera intent cannot do that.
-
-         No media-read permission is declared on purpose. Every image the app
-         takes in comes from ImagePicker().pickImage(source: gallery), which
-         hands the choice to the system picker and returns one content URI the
-         app is granted access to for that URI alone. The app never queries
-         MediaStore, never browses the gallery itself, and nothing requests
-         Permission.photos or Permission.storage at runtime, so
-         READ_MEDIA_IMAGES and READ_EXTERNAL_STORAGE would do nothing except
-         force a Photo and Video Permissions declaration in Play Console that
-         we cannot honestly justify. -->
+    <!-- The scanner needs a live preview. Camera photos use the Android
+         capture intent. Gallery selection uses a single system-granted URI,
+         so no broad photo or storage permission is needed. -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
@@ -51,6 +42,11 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- image_picker enumerates camera apps to grant write access to the
+             output URI. Keep that lookup visible under Android 11+ filtering. -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE"/>
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

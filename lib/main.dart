@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart';
+import 'package:http/http.dart' as http;
 import 'package:image_picker_android/image_picker_android.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
@@ -15,19 +16,24 @@ import 'core/theme/app_spacing.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/app_logger.dart';
 import 'data/cache/hive_catalogue_cache.dart';
+import 'features/auth/application/session_controller.dart';
 
 /// Application entry point.
 ///
 /// Supabase is initialised before the first frame so that a restored session is
 /// already available when the router runs its first redirect.
-Future<void> main() async {
+Future<void> main() => startApp();
+
+/// The camera test entry point supplies a restricted client for online previews.
+Future<void> startApp({http.Client? httpClient}) async {
   WidgetsFlutterBinding.ensureInitialized();
 
   _useAndroidPhotoPicker();
 
   if (!Env.isConfigured) {
     AppLog.error('Missing build configuration: ${Env.missingDescription}');
-    runApp(_MissingConfigurationApp('has no value for ${Env.missingDescription}'));
+    runApp(
+        _MissingConfigurationApp('has no value for ${Env.missingDescription}'));
     return;
   }
 
@@ -44,6 +50,7 @@ Future<void> main() async {
   await Supabase.initialize(
     url: Env.supabaseUrl,
     publishableKey: Env.supabaseAnonKey,
+    httpClient: httpClient,
   );
 
   // Hive opens before the first frame so no screen can reach a cache whose
@@ -54,7 +61,10 @@ Future<void> main() async {
   await cache.initialise();
 
   final overrides = <Override>[
-    catalogueCacheProvider.overrideWithValue(cache),
+    catalogueCacheProvider.overrideWith(
+      (ref) =>
+          cache.forSession(ref.watch(sessionControllerProvider).asData?.value),
+    ),
   ];
 
   // Sentry is opt-in per build. A debug build, or a release built without a
@@ -78,9 +88,8 @@ Future<void> main() async {
       // The flavour, not the build mode: a release-mode APK built against the
       // development project is exactly the thing that must not file its crashes
       // under 'production'.
-      ..environment = Env.isProduction && kReleaseMode
-          ? 'production'
-          : 'development'
+      ..environment =
+          Env.isProduction && kReleaseMode ? 'production' : 'development'
       // A catalogue app for one client does not generate the volume that
       // makes sampling worthwhile, and a dropped crash is a crash nobody
       // fixes.
@@ -92,7 +101,9 @@ Future<void> main() async {
       // can find one. Neither is needed to fix a crash, and both are the
       // client's dealers' data.
       ..sendDefaultPii = false;
-  }, appRunner: () => runApp(const ProviderScope(child: MarutiWaterApp())));
+  },
+      appRunner: () => runApp(
+          ProviderScope(overrides: overrides, child: const MarutiWaterApp())));
 }
 
 /// Routes gallery picking through the Android Photo Picker.

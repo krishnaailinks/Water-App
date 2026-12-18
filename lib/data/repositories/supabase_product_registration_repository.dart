@@ -7,8 +7,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/errors/app_failure.dart';
 import '../../core/errors/result.dart';
 import '../../core/utils/app_logger.dart';
+import '../../domain/enums/user_role.dart';
 import '../../domain/models/product_lookup.dart';
+import '../../domain/models/profile.dart';
 import '../../domain/repositories/product_registration_repository.dart';
+import '../../features/auth/application/session_controller.dart';
 import '../supabase/supabase_providers.dart';
 
 part 'supabase_product_registration_repository.g.dart';
@@ -16,26 +19,28 @@ part 'supabase_product_registration_repository.g.dart';
 /// Communication layer with Supabase for product warranty registrations and product lookup.
 class SupabaseProductRegistrationRepository implements ProductRegistrationRepository {
   /// Creates a repository over an initialised client.
-  SupabaseProductRegistrationRepository(this._client);
+  SupabaseProductRegistrationRepository(this._client, {Profile? viewer})
+      : _viewer = viewer;
+
+  final Profile? _viewer;
 
   final SupabaseClient _client;
-  final Set<String> _deletedRegistrationIds = <String>{};
+
+  // Match PostgreSQL date + interval: 31 January plus one month is
+  // February's last day, not a day in March.
+  static String _endDate(DateTime start, int months) {
+    final last = DateTime.utc(start.year, start.month + months + 1, 0);
+    final day = start.day > last.day ? last.day : start.day;
+    return DateTime.utc(last.year, last.month, day).toIso8601String().substring(0, 10);
+  }
 
   static Map<String, dynamic> sanitizeRegistrationJson(Map<String, dynamic> raw) {
     final nowStr = DateTime.now().toIso8601String().substring(0, 10);
     final instDate = raw['installation_date']?.toString() ?? raw['purchase_date']?.toString() ?? nowStr;
     final months = (raw['warranty_months'] as num?)?.toInt() ?? 12;
 
-    DateTime parsedInst;
-    try {
-      parsedInst = DateTime.parse(instDate);
-    } catch (_) {
-      parsedInst = DateTime.now();
-    }
-
-    final endDate = DateTime(parsedInst.year, parsedInst.month + months, parsedInst.day)
-        .toIso8601String()
-        .substring(0, 10);
+    final startDate = raw['warranty_start_date']?.toString() ?? instDate;
+    final endDate = _endDate(DateTime.tryParse(startDate) ?? DateTime.now(), months);
 
     return <String, dynamic>{
       'id': raw['id']?.toString() ?? raw['unit_id']?.toString() ?? 'reg_${DateTime.now().millisecondsSinceEpoch}',
@@ -43,7 +48,7 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
       'customer_phone': raw['customer_phone']?.toString(),
       'purchase_date': raw['purchase_date']?.toString() ?? instDate,
       'installation_date': instDate,
-      'warranty_start_date': raw['warranty_start_date']?.toString() ?? instDate,
+      'warranty_start_date': startDate,
       'warranty_months': months,
       'warranty_end_date': raw['warranty_end_date']?.toString() ?? endDate,
       'customer_city': raw['customer_city']?.toString(),
@@ -62,17 +67,10 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
 
   static String buildProductFilter(String input) {
     final clean = input.trim();
-    if (isUuidString(clean)) {
-      return 'id.eq.$clean,product_code.eq.$clean,model_number.eq.$clean';
-    }
-    return 'product_code.eq.$clean,model_number.eq.$clean';
-  }
-
-  static String buildRegFilter(String input) {
-    final clean = input.trim();
-    return isUuidString(clean)
-        ? 'id.eq.$clean,unit_id.eq.$clean'
-        : 'unit_id.eq.$clean';
+    // Quote values when constructing an OR expression from a manual code.
+    final escaped = clean.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
+    final codes = 'product_code.eq."$escaped",model_number.eq."$escaped"';
+    return isUuidString(clean) ? 'id.eq.$clean,$codes' : codes;
   }
 
   static String detectCategoryFromSerial(String serial, {String? defaultCategory, String? productName}) {
@@ -164,101 +162,104 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
   Future<Result<List<ProductLookup>>> fetchRegistrations({String? userId}) async {
     try {
       final dbUnits = <ProductLookup>[];
-      try {
-        var query = _client.from('unit_registrations').select('*, products(*)');
-        if (userId != null && userId.isNotEmpty) {
-          query = query.eq('registered_by', userId);
-        }
-
-        final rows = await query.order('created_at', ascending: false);
-
-        for (final row in rows as List) {
-          final regMap = Map<String, dynamic>.from(row as Map);
-          final regId = regMap['id']?.toString() ?? '';
-          final uId = regMap['unit_id']?.toString() ?? regId;
-          final regProductId = regMap['product_id']?.toString();
-
-          if (_deletedRegistrationIds.contains(regId) || _deletedRegistrationIds.contains(uId)) {
-            continue;
-          }
-
-          Map<String, dynamic>? prod = regMap['products'] as Map<String, dynamic>?;
-
-          if (prod == null && regProductId != null && regProductId.isNotEmpty && isUuidString(regProductId)) {
-            try {
-              prod = await _client
-                  .from('products')
-                  .select('*')
-                  .eq('id', regProductId)
-                  .maybeSingle();
-            } catch (_) {}
-          }
-
-          if (prod == null && uId.isNotEmpty) {
-            try {
-              final qrRows = await _client
-                  .from('product_qr_labels')
-                  .select('product_id')
-                  .eq('qr_code', uId)
-                  .limit(1);
-              if (qrRows.isNotEmpty) {
-                final qrProdId = qrRows.first['product_id'] as String;
-                prod = await _client
-                    .from('products')
-                    .select('*')
-                    .eq('id', qrProdId)
-                    .maybeSingle();
-              }
-            } catch (_) {}
-          }
-
-          if (prod == null && uId.isNotEmpty && !isUuidString(uId)) {
-            try {
-              prod = await _client
-                  .from('products')
-                  .select('*')
-                  .or('product_code.eq.$uId,model_number.eq.$uId')
-                  .maybeSingle();
-            } catch (_) {}
-          }
-
-          final String displayProductCode = prod?['product_code']?.toString() ??
-              prod?['model_number']?.toString() ??
-              (!isUuidString(uId) ? uId : '');
-
-          if (displayProductCode.isNotEmpty &&
-              (_deletedRegistrationIds.contains(displayProductCode) ||
-               _deletedRegistrationIds.contains(displayProductCode.toUpperCase()))) {
-            continue;
-          }
-
-          final categoryStr = prod?['category']?.toString() ?? 'domestic';
-          final prodName = prod?['name']?.toString() ??
-              (displayProductCode.isNotEmpty ? displayProductCode : 'Unresolved Product');
-
-          final combined = <String, dynamic>{
-            'unit_id': uId,
-            'serial_number': displayProductCode,
-            'manufactured_at': regMap['created_at'] ?? DateTime.now().toIso8601String(),
-            'product_id': prod?['id'] ?? regProductId ?? uId,
-            'product_name': prodName,
-            'model_number': displayProductCode,
-            'product_code': displayProductCode,
-            'category': categoryStr,
-            'default_warranty_months': prod?['warranty_months'] ?? 12,
-            'stock_quantity': (prod?['stock_quantity'] as num?)?.toInt() ?? 0,
-            'registration': regMap,
-          };
-          dbUnits.add(ProductLookup.fromJson(sanitizeUnitJson(combined)));
-        }
-      } catch (dbError) {
-        AppLog.warn('Failed to query DB unit_registrations: $dbError');
+      var query = _client.from('unit_registrations').select('*, products(*)');
+      if (userId != null && userId.isNotEmpty) {
+        query = query.eq('registered_by', userId);
       }
 
+      final rows = await query.order('created_at', ascending: false);
+
+      for (final row in rows as List) {
+        final regMap = Map<String, dynamic>.from(row as Map);
+        final regId = regMap['id']?.toString() ?? '';
+        final uId = regMap['unit_id']?.toString() ?? regId;
+        final regProductId = regMap['product_id']?.toString();
+
+        Map<String, dynamic>? prod = regMap['products'] as Map<String, dynamic>?;
+
+        if (prod == null && regProductId != null && regProductId.isNotEmpty && isUuidString(regProductId)) {
+          try {
+            prod = await _client
+                .from('products')
+                .select('*')
+                .eq('id', regProductId)
+                .maybeSingle();
+          } catch (_) {}
+        }
+
+        if (prod == null && uId.isNotEmpty) {
+          try {
+            final qrRows = await _client
+                .from('product_qr_labels')
+                .select('product_id')
+                .eq('qr_code', uId)
+                .limit(1);
+            if (qrRows.isNotEmpty) {
+              final qrProdId = qrRows.first['product_id'] as String;
+              prod = await _client
+                  .from('products')
+                  .select('*')
+                  .eq('id', qrProdId)
+                  .maybeSingle();
+            }
+          } catch (_) {}
+        }
+
+        if (prod == null && uId.isNotEmpty && !isUuidString(uId)) {
+          try {
+            prod = await _client
+                .from('products')
+                .select('*')
+                .or(buildProductFilter(uId))
+                .maybeSingle();
+          } catch (_) {}
+        }
+
+        final String displayProductCode = prod?['product_code']?.toString() ??
+            prod?['model_number']?.toString() ??
+            (!isUuidString(uId) ? uId : '');
+
+        final categoryStr = prod?['category']?.toString() ?? 'domestic';
+        final prodName = prod?['name']?.toString() ??
+            (displayProductCode.isNotEmpty ? displayProductCode : 'Unresolved Product');
+
+        final combined = <String, dynamic>{
+          'unit_id': uId,
+          'serial_number': uId.isNotEmpty && !isUuidString(uId) ? uId : displayProductCode,
+          'manufactured_at': regMap['created_at'] ?? DateTime.now().toIso8601String(),
+          'product_id': prod?['id'] ?? regProductId ?? uId,
+          'product_name': prodName,
+          'model_number': prod?['model_number'] ?? displayProductCode,
+          'product_code': displayProductCode,
+          'category': categoryStr,
+          'default_warranty_months': prod?['warranty_months'] ?? 12,
+          'stock_quantity': (prod?['stock_quantity'] as num?)?.toInt() ?? 0,
+          'registration': regMap,
+        };
+        dbUnits.add(ProductLookup.fromJson(sanitizeUnitJson(combined)));
+      }
       return Success<List<ProductLookup>>(dbUnits);
     } on Object catch (error, stackTrace) {
       return ResultFailure<List<ProductLookup>>(_map(error, stackTrace));
     }
+  }
+
+  ProductLookup _lookupResult(Map<String, dynamic> raw) {
+    final data = sanitizeUnitJson(raw);
+    final registration = data['registration'] as Map<String, dynamic>?;
+    if (registration != null) {
+      // Legacy RPCs include private registration fields even for guests.
+      // Keep the duplicate-registration guard independent from visibility.
+      final viewer = _viewer;
+      data['status'] = 'registered';
+      if (viewer == null ||
+          !viewer.isApproved ||
+          viewer.id != _client.auth.currentUser?.id ||
+          (viewer.role != UserRole.owner && viewer.id != registration['registered_by'])) {
+        data['registration'] = null;
+      }
+    }
+    return ProductLookup.fromJson(data);
   }
 
   @override
@@ -278,7 +279,7 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
 
         if (response != null) {
           final data = Map<String, dynamic>.from(response as Map);
-          final unit = ProductLookup.fromJson(sanitizeUnitJson(data));
+          final unit = _lookupResult(data);
           return Success<ProductLookup?>(unit);
         }
       } catch (rpcError) {
@@ -286,86 +287,77 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
       }
 
       // 2. Direct fallback query (exact matches only)
-      try {
-        Map<String, dynamic>? matchedProduct;
+      Map<String, dynamic>? matchedProduct;
 
-        // Check persistent product_qr_labels table
-        try {
-          final qrRows = await _client
-              .from('product_qr_labels')
-              .select('product_id')
-              .eq('qr_code', cleanBarcode)
+      // Check persistent product_qr_labels table
+      try {
+        final qrRows = await _client
+            .from('product_qr_labels')
+            .select('product_id')
+            .eq('qr_code', cleanBarcode)
+            .limit(1);
+        if (qrRows.isNotEmpty) {
+          final qrProdId = qrRows.first['product_id'] as String;
+          final prodRows = await _client
+              .from('products')
+              .select('*')
+              .eq('id', qrProdId)
               .limit(1);
-          if (qrRows.isNotEmpty) {
-            final qrProdId = qrRows.first['product_id'] as String;
-            final prodRows = await _client
-                .from('products')
-                .select('*')
-                .eq('id', qrProdId)
-                .limit(1);
-            if (prodRows.isNotEmpty) {
-              matchedProduct = Map<String, dynamic>.from(prodRows.first as Map);
-            }
+          if (prodRows.isNotEmpty) {
+            matchedProduct = Map<String, dynamic>.from(prodRows.first as Map);
+          }
+        }
+      } catch (_) {}
+
+      // If not in QR labels, check exact product_code, model_number, or id
+      if (matchedProduct == null) {
+        final exactProds = await _client
+            .from('products')
+            .select('*')
+            .or(buildProductFilter(cleanBarcode))
+            .limit(1);
+
+        if (exactProds.isNotEmpty) {
+          matchedProduct = Map<String, dynamic>.from(exactProds.first as Map);
+        }
+      }
+
+      if (matchedProduct != null) {
+        final prodId = matchedProduct['id'] as String;
+        final categoryStr = matchedProduct['category'] as String? ?? 'domestic';
+        final prodName = matchedProduct['name'] as String? ?? cleanBarcode;
+        final modelNum = matchedProduct['model_number'] as String? ?? matchedProduct['product_code'] as String? ?? cleanBarcode;
+        final warranty = (matchedProduct['warranty_months'] as num?)?.toInt() ?? 12;
+
+        Map<String, dynamic>? regMap;
+        try {
+          final regRow = await _client
+              .from('unit_registrations')
+              .select('*')
+              .eq('unit_id', cleanBarcode)
+              .maybeSingle();
+          if (regRow != null) {
+            regMap = sanitizeRegistrationJson(Map<String, dynamic>.from(regRow));
           }
         } catch (_) {}
 
-        // If not in QR labels, check exact product_code, model_number, or id
-        if (matchedProduct == null) {
-          final isUuid = isUuidString(cleanBarcode);
-          final filter = isUuid
-              ? 'id.eq.$cleanBarcode,product_code.eq.$cleanBarcode,model_number.eq.$cleanBarcode'
-              : 'product_code.eq.$cleanBarcode,model_number.eq.$cleanBarcode';
+        final combined = <String, dynamic>{
+          'unit_id': cleanBarcode,
+          'serial_number': cleanBarcode,
+          'manufactured_at': DateTime.now().toIso8601String(),
+          'product_id': prodId,
+          'product_name': prodName,
+          'product_code': matchedProduct['product_code'] as String?,
+          'model_number': modelNum,
+          'category': categoryStr,
+          'description': matchedProduct['description'] as String?,
+          'stock_quantity': (matchedProduct['stock_quantity'] as num?)?.toInt() ?? 0,
+          'default_warranty_months': warranty,
+          'registration': regMap,
+        };
 
-          final exactProds = await _client
-              .from('products')
-              .select('*')
-              .or(filter)
-              .limit(1);
-
-          if (exactProds.isNotEmpty) {
-            matchedProduct = Map<String, dynamic>.from(exactProds.first as Map);
-          }
-        }
-
-        if (matchedProduct != null) {
-          final prodId = matchedProduct['id'] as String;
-          final categoryStr = matchedProduct['category'] as String? ?? 'domestic';
-          final prodName = matchedProduct['name'] as String? ?? cleanBarcode;
-          final modelNum = matchedProduct['model_number'] as String? ?? matchedProduct['product_code'] as String? ?? cleanBarcode;
-          final warranty = (matchedProduct['warranty_months'] as num?)?.toInt() ?? 12;
-
-          Map<String, dynamic>? regMap;
-          try {
-            final regRow = await _client
-                .from('unit_registrations')
-                .select('*')
-                .eq('unit_id', cleanBarcode)
-                .maybeSingle();
-            if (regRow != null) {
-              regMap = sanitizeRegistrationJson(Map<String, dynamic>.from(regRow));
-            }
-          } catch (_) {}
-
-          final combined = <String, dynamic>{
-            'unit_id': cleanBarcode,
-            'serial_number': cleanBarcode,
-            'manufactured_at': DateTime.now().toIso8601String(),
-            'product_id': prodId,
-            'product_name': prodName,
-            'product_code': matchedProduct['product_code'] as String?,
-            'model_number': modelNum,
-            'category': categoryStr,
-            'description': matchedProduct['description'] as String?,
-            'stock_quantity': (matchedProduct['stock_quantity'] as num?)?.toInt() ?? 0,
-            'default_warranty_months': warranty,
-            'registration': regMap,
-          };
-
-          final unit = ProductLookup.fromJson(sanitizeUnitJson(combined));
-          return Success<ProductLookup?>(unit);
-        }
-      } catch (prodSearchErr) {
-        AppLog.warn('Products direct query error: $prodSearchErr');
+        final unit = _lookupResult(combined);
+        return Success<ProductLookup?>(unit);
       }
 
       // If no exact match is found, return null (NO fake fallback)
@@ -396,54 +388,19 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
     final warrantyStartDate = installationDate;
 
     try {
-      String? realProductId;
-
-      try {
-        Map<String, dynamic>? matchedProd;
-
-        // 1. Check exact QR label
-        try {
-          final qrRows = await _client
-              .from('product_qr_labels')
-              .select('product_id')
-              .eq('qr_code', cleanUnitId)
-              .limit(1);
-          if (qrRows.isNotEmpty) {
-            final qrProdId = qrRows.first['product_id'] as String;
-            final prodRows = await _client
-                .from('products')
-                .select('*')
-                .eq('id', qrProdId)
-                .limit(1);
-            if (prodRows.isNotEmpty) {
-              matchedProd = Map<String, dynamic>.from(prodRows.first as Map);
-            }
-          }
-        } catch (_) {}
-
-        // 2. Check exact product_code or model_number or id
-        if (matchedProd == null) {
-          final isUuid = isUuidString(cleanUnitId);
-          final filter = isUuid
-              ? 'id.eq.$cleanUnitId,product_code.eq.$cleanUnitId,model_number.eq.$cleanUnitId'
-              : 'product_code.eq.$cleanUnitId,model_number.eq.$cleanUnitId';
-
-          final exactProds = await _client
-              .from('products')
-              .select('*')
-              .or(filter)
-              .limit(1);
-
-          if (exactProds.isNotEmpty) {
-            matchedProd = Map<String, dynamic>.from(exactProds.first as Map);
-          }
-        }
-
-        if (matchedProd != null) {
-          realProductId = matchedProd['id'] as String;
-        }
-      } catch (prodErr) {
-        AppLog.warn('Product resolution error for registration: $prodErr');
+      if (userId == null) {
+        return const ResultFailure<ProductRegistrationInfo>(
+          AuthFailure(AuthFailureReason.sessionExpired),
+        );
+      }
+      // Dealers can look up a serial via the RPC, but cannot read the
+      // owner-only QR label table directly. Revalidate before registering.
+      final lookup = await findProductByBarcode(cleanUnitId);
+      final unit = lookup.valueOrNull;
+      if (unit == null || unit.status == 'registered' || unit.registration != null || unit.productId.isEmpty) {
+        return ResultFailure<ProductRegistrationInfo>(
+          lookup.failureOrNull ?? const ServerFailure(),
+        );
       }
 
       final insertData = <String, dynamic>{
@@ -451,30 +408,38 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
         'registered_by': userId,
         'customer_name': customerName,
         'customer_phone': customerPhone,
-        'customer_city': customerCity,
-        'customer_address': customerAddress,
+        'customer_city': customerCity ?? '',
+        'customer_address': customerAddress ?? '',
         'seller_name': sellerName,
         'seller_phone': sellerPhone,
         'purchase_date': purchaseDate.toIso8601String().substring(0, 10),
         'installation_date': installationDate.toIso8601String().substring(0, 10),
         'warranty_start_date': warrantyStartDate.toIso8601String().substring(0, 10),
         'warranty_months': warrantyMonths,
+        'warranty_end_date': _endDate(warrantyStartDate, warrantyMonths),
+        'product_id': unit.productId,
         'invoice_number': invoiceNumber,
       };
-      if (realProductId != null) {
-        insertData['product_id'] = realProductId;
-      }
-
-      final payload = Map<String, dynamic>.from(insertData);
       if (registeredRole != null) {
-        payload['registered_role'] = registeredRole;
+        insertData['registered_role'] = registeredRole;
       }
 
-      final res = await _client
+      Future<Map<String, dynamic>> insert() async => await _client
           .from('unit_registrations')
-          .insert(payload)
+          .insert(insertData)
           .select()
           .single();
+
+      late final Map<String, dynamic> res;
+      try {
+        res = await insert();
+      } on PostgrestException catch (error) {
+        // Older installations compute this field in a generated column.
+        // Only retry an explicit database rejection, never a lost response.
+        if (error.code != '428C9' || !error.message.contains('warranty_end_date')) rethrow;
+        insertData.remove('warranty_end_date');
+        res = await insert();
+      }
 
       final sanitizedReg = sanitizeRegistrationJson(Map<String, dynamic>.from(res));
       final regInfo = ProductRegistrationInfo.fromJson(sanitizedReg);
@@ -501,11 +466,11 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
       final updateData = <String, dynamic>{
         'customer_name': customerName,
         'customer_phone': customerPhone,
-        if (customerCity != null) 'customer_city': customerCity,
-        if (customerAddress != null) 'customer_address': customerAddress,
-        if (invoiceNumber != null) 'invoice_number': invoiceNumber,
-        if (sellerName != null) 'seller_name': sellerName,
-        if (sellerPhone != null) 'seller_phone': sellerPhone,
+        'customer_city': customerCity ?? '',
+        'customer_address': customerAddress ?? '',
+        'invoice_number': invoiceNumber,
+        'seller_name': sellerName,
+        'seller_phone': sellerPhone,
       };
 
       final res = await _client
@@ -513,30 +478,10 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
           .update(updateData)
           .eq('id', registrationId)
           .select()
-          .maybeSingle();
-
-      if (res != null) {
-        final sanitizedReg = sanitizeRegistrationJson(Map<String, dynamic>.from(res));
-        final regInfo = ProductRegistrationInfo.fromJson(sanitizedReg);
-        return Success<ProductRegistrationInfo>(regInfo);
-      }
-
-      final fallbackReg = ProductRegistrationInfo(
-        id: registrationId,
-        customerName: customerName,
-        customerPhone: customerPhone,
-        customerCity: customerCity,
-        customerAddress: customerAddress,
-        invoiceNumber: invoiceNumber,
-        sellerName: sellerName,
-        sellerPhone: sellerPhone,
-        purchaseDate: DateTime.now(),
-        installationDate: DateTime.now(),
-        warrantyStartDate: DateTime.now(),
-        warrantyMonths: 12,
-        warrantyEndDate: DateTime.now().add(const Duration(days: 365)),
+          .single();
+      return Success<ProductRegistrationInfo>(
+        ProductRegistrationInfo.fromJson(sanitizeRegistrationJson(res)),
       );
-      return Success<ProductRegistrationInfo>(fallbackReg);
     } on Object catch (error, stackTrace) {
       return ResultFailure<ProductRegistrationInfo>(_map(error, stackTrace));
     }
@@ -545,19 +490,14 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
   @override
   Future<Result<void>> deleteRegistration(String registrationId) async {
     try {
-      final cleanId = registrationId.trim();
-      _deletedRegistrationIds.add(cleanId);
-      _deletedRegistrationIds.add(cleanId.toUpperCase());
-
-      try {
-        await _client
-            .from('unit_registrations')
-            .delete()
-            .or(buildRegFilter(cleanId));
-      } catch (dbErr) {
-        AppLog.warn('Failed to delete unit_registrations from DB: $dbErr');
-      }
-
+      // Callers pass the registration primary key, never a barcode.
+      // A denied or missing row must produce a failure, not a local deletion.
+      await _client
+          .from('unit_registrations')
+          .delete()
+          .eq('id', registrationId.trim())
+          .select('id')
+          .single();
       return const Success<void>(null);
     } on Object catch (error, stackTrace) {
       return ResultFailure<void>(_map(error, stackTrace));
@@ -581,5 +521,10 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
 
 /// The application-wide [ProductRegistrationRepository].
 @Riverpod(keepAlive: true)
-ProductRegistrationRepository productRegistrationRepository(Ref<ProductRegistrationRepository> ref) =>
-    SupabaseProductRegistrationRepository(ref.watch(supabaseClientProvider));
+ProductRegistrationRepository productRegistrationRepository(Ref<ProductRegistrationRepository> ref) {
+  final session = ref.watch(sessionControllerProvider).valueOrNull;
+  return SupabaseProductRegistrationRepository(
+    ref.watch(supabaseClientProvider),
+    viewer: session is SessionSignedIn ? session.profile : null,
+  );
+}

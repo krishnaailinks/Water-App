@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/errors/app_failure.dart';
+import '../../../../core/utils/app_logger.dart';
 import '../../../../data/repositories/supabase_product_image_repository.dart';
 import '../../../../data/repositories/supabase_product_repository.dart';
 import '../../../../domain/models/product.dart';
@@ -20,8 +21,19 @@ class ProductActionsController extends _$ProductActionsController {
   @override
   FutureOr<void> build() {}
 
+  // Closing the quick-actions sheet drops the last listener. Retain the
+  // controller only until the current action has updated the product list.
+  Future<T> _run<T>(Future<T> Function() action) async {
+    final link = ref.keepAlive();
+    try {
+      return await action();
+    } finally {
+      link.close();
+    }
+  }
+
   /// Flips whether dealers see the product as available.
-  Future<AppFailure?> toggleStock(Product product) async {
+  Future<AppFailure?> toggleStock(Product product) => _run(() async {
     final result = await ref
         .read(productRepositoryProvider)
         .setInStock(product.id, inStock: !product.inStock);
@@ -35,10 +47,10 @@ class ProductActionsController extends _$ProductActionsController {
       },
       onFailure: (failure) => failure,
     );
-  }
+  });
 
   /// Flips whether the product appears in any dealer catalogue at all.
-  Future<AppFailure?> toggleActive(Product product) async {
+  Future<AppFailure?> toggleActive(Product product) => _run(() async {
     final result = await ref
         .read(productRepositoryProvider)
         .setActive(product.id, isActive: !product.isActive);
@@ -52,7 +64,7 @@ class ProductActionsController extends _$ProductActionsController {
       },
       onFailure: (failure) => failure,
     );
-  }
+  });
 
   /// Copies a product, including its photographs.
   ///
@@ -62,7 +74,7 @@ class ProductActionsController extends _$ProductActionsController {
   /// cannot strip the duplicate of its images.
   Future<({Product? product, AppFailure? failure})> duplicate(
     Product source,
-  ) async {
+  ) => _run(() async {
     final draft = ProductDraft(
       name: source.name,
       modelNumber: source.modelNumber ?? '',
@@ -98,26 +110,23 @@ class ProductActionsController extends _$ProductActionsController {
 
     await ref.read(productListControllerProvider.notifier).refresh();
     return (product: copy, failure: null);
-  }
+  });
 
   /// Deletes a product and every stored object belonging to it.
   ///
-  /// The images go first: a product row removed while its files survive leaves
-  /// bytes nobody can reach or bill for correctly.
-  Future<AppFailure?> delete(Product product) async {
-    try {
-      await ref
-          .read(productImageRepositoryProvider)
-          .deleteAllForProduct(product.id)
-          .timeout(const Duration(seconds: 3));
-    } catch (_) {}
+  /// Remove files only after the server confirms deletion. Otherwise a
+  /// refused or failed delete would strip a live product of its photos.
+  Future<AppFailure?> delete(Product product) => _run(() async {
+    final result = await ref.read(productRepositoryProvider).delete(product.id);
+    if (!result.isSuccess) return result.failureOrNull;
 
-    await ref.read(productRepositoryProvider).delete(product.id);
-
-    ref
-        .read(productListControllerProvider.notifier)
-        .removeInPlace(product.id);
-
+    ref.read(productListControllerProvider.notifier).removeInPlace(product.id);
+    final cleanup = await ref
+        .read(productImageRepositoryProvider)
+        .deleteAllForProduct(product.id);
+    if (!cleanup.isSuccess) {
+      AppLog.warn('Product removed but its stored photos need cleanup');
+    }
     return null;
-  }
+  });
 }
