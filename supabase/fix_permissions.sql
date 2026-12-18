@@ -10,7 +10,11 @@ grant select, insert, update, delete on public.product_images    to authenticate
 grant select, insert, update, delete on public.product_qr_labels  to authenticated;
 grant select                         on public.catalog_view       to authenticated, anon;
 grant select                         on public.catalog_images_view to authenticated, anon;
-grant select, update                 on public.profiles           to authenticated, anon;
+-- Role changes and approvals go through the owner-only RPCs.
+revoke insert, update, delete, truncate on public.profiles from public, anon, authenticated;
+grant select on public.profiles to authenticated;
+grant update (full_name, firm_name, phone, city, state, gst_number, address)
+  on public.profiles to authenticated;
 
 -- 2. Grant execution on auth and dashboard helper functions
 grant execute on function public.is_owner()    to anon, authenticated;

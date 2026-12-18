@@ -1,7 +1,7 @@
 -- =============================================================================
 -- MARUTI WATER SOLUTION — MASTER SCHEMA
 -- =============================================================================
--- Single consolidated script equivalent to running all migrations 0001–0027
+-- Consolidated schema for fresh projects through 0031. For upgrades, run migrations
 -- in order.  Every object is created with IF NOT EXISTS / OR REPLACE so this
 -- script is idempotent: running it twice on the same database is safe.
 --
@@ -11,13 +11,12 @@
 -- in one shot. It replaces the need to run individual migration files.
 --
 -- After running on a FRESH database you must also bootstrap the owner account.
--- Earlier revisions of this comment told you to call promote_owner(), which
--- does not exist anywhere in this repository. Sign up through the app, then:
+-- Public signup (including scripts/create_account.py --role owner or admin)
+-- creates a dealer. Verify the account UUID before promoting it with trusted SQL.
 --
---   update public.profiles p
+--   update public.profiles
 --      set role = 'owner', status = 'approved', approved_at = now()
---     from auth.users u
---    where u.id = p.id and u.email = '<your-email>';
+--    where id = '<verified-user-uuid>';
 --
 -- SECTIONS
 -- --------
@@ -571,31 +570,31 @@ declare
   v_city     text;
   v_state    text;
 begin
-  v_role := case lower(coalesce(v_metadata ->> 'role', ''))
-              when 'owner' then 'owner'::public.user_role
+  -- Signup metadata is user-controlled. Owner provisioning requires trusted SQL.
+  v_role := case lower(trim(v_metadata ->> 'role'))
               when 'wholesaler' then 'wholesaler'::public.user_role
               else 'retailer'::public.user_role
             end;
-
-  v_status := case
-                when v_role = 'owner'      then 'approved'::public.account_status
-                when v_role = 'retailer'   then 'approved'::public.account_status
-                when v_role = 'wholesaler' then 'pending'::public.account_status
-                else 'pending'::public.account_status
+  v_status := case v_role
+                when 'wholesaler' then 'pending'::public.account_status
+                else 'approved'::public.account_status
               end;
 
-  v_name  := coalesce(nullif(trim(v_metadata ->> 'full_name'), ''), 'New User');
-  v_firm  := coalesce(nullif(trim(v_metadata ->> 'firm_name'), ''), v_name);
-  v_phone := coalesce(nullif(trim(v_metadata ->> 'phone'),     ''), '');
-  v_city  := coalesce(nullif(trim(v_metadata ->> 'city'),      ''), 'Ahmedabad');
-  v_state := coalesce(nullif(trim(v_metadata ->> 'state'),     ''), 'Gujarat');
+  v_name  := coalesce(nullif(trim(v_metadata ->> 'full_name'), ''), nullif(split_part(new.email, '@', 1), ''), 'User');
+  v_firm  := coalesce(nullif(trim(v_metadata ->> 'firm_name'), ''), 'Business');
+  v_phone := coalesce(trim(v_metadata ->> 'phone'), '');
+  v_city  := coalesce(trim(v_metadata ->> 'city'), '');
+  v_state := coalesce(nullif(trim(v_metadata ->> 'state'), ''), 'Gujarat');
 
   insert into public.profiles (
     id, role, status, full_name, firm_name, phone, city, state,
-    approved_at
+    gst_number, address, created_at, approved_at
   )
   values (
     new.id, v_role, v_status, v_name, v_firm, v_phone, v_city, v_state,
+    nullif(trim(v_metadata ->> 'gst_number'), ''),
+    nullif(trim(v_metadata ->> 'address'), ''),
+    coalesce(new.created_at, now()),
     case when v_status = 'approved' then now() else null end
   )
   on conflict (id) do nothing;
@@ -932,20 +931,21 @@ drop policy if exists unit_registrations_update on public.unit_registrations;
 drop policy if exists unit_registrations_delete on public.unit_registrations;
 
 create policy unit_registrations_select on public.unit_registrations
-  for select using (
-    public.is_owner()
-    or registered_by = auth.uid()
-  );
+  for select to authenticated
+  using (public.is_owner() or (public.is_approved() and registered_by = auth.uid()));
 
 create policy unit_registrations_insert on public.unit_registrations
-  for insert with check (public.is_approved());
+  for insert to authenticated
+  with check (public.is_owner() or (public.is_approved() and registered_by = auth.uid()));
 
 create policy unit_registrations_update on public.unit_registrations
-  for update using (public.is_owner() or registered_by = auth.uid())
-  with check (public.is_owner() or registered_by = auth.uid());
+  for update to authenticated
+  using (public.is_owner() or (public.is_approved() and registered_by = auth.uid()))
+  with check (public.is_owner() or (public.is_approved() and registered_by = auth.uid()));
 
 create policy unit_registrations_delete on public.unit_registrations
-  for delete using (public.is_owner() or registered_by = auth.uid());
+  for delete to authenticated
+  using (public.is_owner() or (public.is_approved() and registered_by = auth.uid()));
 
 -- ── unit_services ──
 drop policy if exists unit_services_select on public.unit_services;
@@ -1330,23 +1330,21 @@ language plpgsql volatile security definer
 set search_path = public, pg_temp
 as $$
 declare
-  v_prod record;
+  v_prefix text;
   v_start_seq int;
-  v_code text;
-  v_new_labels jsonb := '[]'::jsonb;
-  v_pad_len int := 3;
-  v_sep text := '-';
-  v_seq int;
+  v_labels jsonb;
 begin
-  if p_count <= 0 then
+  if not public.is_owner() then
+    raise exception 'Owner required' using errcode = '42501';
+  end if;
+  if coalesce(p_count, 0) <= 0 then
     return '[]'::jsonb;
   end if;
 
-  select id, product_code into v_prod
-  from public.products
-  where id = p_product_id;
-
-  if v_prod.id is null then
+  -- Serialize allocations per product before reading the latest sequence.
+  select product_code into v_prefix
+  from public.products where id = p_product_id for update;
+  if not found then
     raise exception 'Product not found' using errcode = 'P0002';
   end if;
 
@@ -1354,16 +1352,16 @@ begin
   from public.product_qr_labels
   where product_id = p_product_id;
 
-  for i in 1..p_count loop
-    v_seq := v_start_seq + i;
-    v_code := v_prod.product_code || v_sep || lpad(v_seq::text, v_pad_len, '0');
+  -- lpad truncates longer input. Keep at least three digits, including 1000+.
+  with inserted as (
     insert into public.product_qr_labels (product_id, qr_code, sequence_number)
-    values (p_product_id, v_code, v_seq)
-    on conflict (product_id, sequence_number) do nothing;
-    v_new_labels := v_new_labels || to_jsonb(v_code);
-  end loop;
+    select p_product_id, v_prefix || '-' || lpad(n::text, greatest(3, length(n::text)), '0'), n
+    from generate_series(v_start_seq + 1, v_start_seq + p_count) as batch(n)
+    returning qr_code, sequence_number
+  )
+  select jsonb_agg(qr_code order by sequence_number) into v_labels from inserted;
 
-  return v_new_labels;
+  return v_labels;
 end;
 $$;
 
@@ -1377,6 +1375,10 @@ as $$
 declare
   v_labels jsonb;
 begin
+  if not public.is_owner() then
+    raise exception 'Owner required' using errcode = '42501';
+  end if;
+
   select jsonb_agg(qr_code order by sequence_number asc) into v_labels
   from public.product_qr_labels
   where product_id = p_product_id;
@@ -1399,7 +1401,8 @@ declare
 begin
   v_clean_serial := upper(trim(p_barcode));
 
-  if v_clean_serial is null or v_clean_serial = '' then
+  if v_clean_serial is null or v_clean_serial = ''
+     or (auth.uid() is not null and not public.is_approved()) then
     return null;
   end if;
 
@@ -1409,6 +1412,7 @@ begin
   from public.product_qr_labels q
   join public.products p on p.id = q.product_id
   where upper(q.qr_code) = v_clean_serial
+    and (p.is_active or public.is_owner())
   limit 1;
 
   -- 2. If not found in product_qr_labels, check products table exact matches
@@ -1416,9 +1420,10 @@ begin
     select p.id, p.name, p.product_code, p.model_number, p.category, p.warranty_months, p.description, p.stock_quantity
     into v_prod
     from public.products p
-    where upper(p.product_code) = v_clean_serial
-      or upper(p.model_number) = v_clean_serial
-      or p.id::text = lower(trim(p_barcode))
+    where (upper(p.product_code) = v_clean_serial
+        or upper(p.model_number) = v_clean_serial
+        or p.id::text = lower(trim(p_barcode)))
+      and (p.is_active or public.is_owner())
     limit 1;
   end if;
 
@@ -1426,7 +1431,8 @@ begin
     select r.* into v_reg
     from public.unit_registrations r
     where upper(trim(r.unit_id::text)) = v_clean_serial
-    order by r.created_at desc
+      and (r.product_id is null or r.product_id = v_prod.id)
+    order by r.created_at desc, r.id desc
     limit 1;
 
     return jsonb_build_object(
@@ -1442,7 +1448,10 @@ begin
       'description',            v_prod.description,
       'stock_quantity',         coalesce(v_prod.stock_quantity, 0),
       'default_warranty_months', coalesce(v_prod.warranty_months, 12),
-      'registration', case when v_reg.id is not null then jsonb_build_object(
+      -- Keep registered status visible so a redacted unit cannot look available.
+      'registration', case when v_reg.id is not null and
+        (public.is_owner() or (public.is_approved() and v_reg.registered_by = auth.uid()))
+      then jsonb_build_object(
         'id',                 v_reg.id,
         'registered_by',      v_reg.registered_by,
         'customer_name',      v_reg.customer_name,
@@ -1587,7 +1596,9 @@ declare
   v_reg   record;
   v_res   jsonb;
 begin
-  select c.* into v_claim from public.warranty_claims c where c.id = p_claim_id;
+  select c.* into v_claim from public.warranty_claims c
+  where c.id = p_claim_id
+    and (public.is_owner() or (public.is_approved() and c.user_id = auth.uid()));
   if not found then return null; end if;
 
   select p.id, p.name, p.model_number, p.product_code, p.category, p.description
@@ -1597,16 +1608,20 @@ begin
      or upper(p.model_number) = upper(v_claim.unit_id)
      or p.id::text = v_claim.unit_id
      or (length(p.product_code) >= 3 and upper(v_claim.unit_id) like (upper(p.product_code) || '-%'))
-     or (p.specifications->'_label_tracker'->>'prefix' is not null 
+     or (p.specifications->'_label_tracker'->>'prefix' is not null
          and upper(v_claim.unit_id) like (upper(p.specifications->'_label_tracker'->>'prefix') || '%'))
-  order by length(p.product_code) desc
+  order by (p.id = v_claim.product_id) desc nulls last, length(p.product_code) desc, p.id
   limit 1;
 
   select pr.full_name, pr.phone, pr.firm_name, pr.role
   into v_user from public.profiles pr where pr.id = v_claim.user_id;
 
   select r.* into v_reg from public.unit_registrations r
-  where r.product_id = v_prod.id or r.unit_id = v_claim.unit_id;
+  where upper(trim(r.unit_id)) = upper(trim(v_claim.unit_id))
+    and (r.product_id is null or v_claim.product_id is null or r.product_id = v_claim.product_id)
+    and (public.is_owner() or (public.is_approved() and r.registered_by = auth.uid()))
+  order by r.created_at desc, r.id desc
+  limit 1;
 
   v_res := jsonb_build_object(
     'id',             v_claim.id,
@@ -1624,7 +1639,7 @@ begin
     'user_phone',     v_user.phone,
     'user_role',      v_user.role,
     'unit_id',        v_claim.unit_id,
-    'serial_number',  coalesce(v_prod.product_code, v_claim.unit_id),
+    'serial_number',  v_claim.unit_id,
     'product_id',     v_prod.id,
     'product_name',   v_prod.name,
     'model_number',   v_prod.model_number,
@@ -1724,7 +1739,11 @@ grant select, insert, update, delete on public.product_images  to authenticated,
 grant select, insert, update, delete on public.product_qr_labels to authenticated;
 grant select                         on public.catalog_view     to authenticated, anon;
 grant select                         on public.catalog_images_view to authenticated, anon;
-grant select, update                 on public.profiles         to authenticated, anon;
+-- Role changes and approvals go through the owner-only RPCs.
+revoke insert, update, delete, truncate on public.profiles from public, anon, authenticated;
+grant select on public.profiles to authenticated;
+grant update (full_name, firm_name, phone, city, state, gst_number, address)
+  on public.profiles to authenticated;
 
 -- Internal functions kept revoked:
 revoke all on function public.handle_new_user()                 from public, authenticated;
