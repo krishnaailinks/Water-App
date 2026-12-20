@@ -54,6 +54,8 @@ class _AndroidScannerViewState extends State<AndroidScannerView> {
   bool _streaming = false, _frame = false, _flip = false;
   bool _flash = false, _torch = false, _multiple = false;
   String? _error;
+  String? _firstFailure;
+  bool get _backup => _firstFailure != null;
   Size _size = Size.zero;
 
   @override
@@ -77,7 +79,18 @@ class _AndroidScannerViewState extends State<AndroidScannerView> {
   void _fail(String reason) {
     if (!mounted || _error != null) return;
     _close();
-    setState(() => _error = reason);
+    // The replacement has a new native view and channel. It opens the lens
+    // independently, so a failed reader cannot leave the viewfinder stuck.
+    if (!_backup && reason != 'permission') {
+      setState(() {
+        _firstFailure = reason;
+        _streaming = _frame = _flash = _flip = _torch = _multiple = false;
+      });
+      _watch();
+      return;
+    }
+    setState(
+        () => _error = _backup ? '$_firstFailure / backup-$reason' : reason);
   }
 
   void _close() {
@@ -139,26 +152,36 @@ class _AndroidScannerViewState extends State<AndroidScannerView> {
     unawaited(_invoke('start'));
   }
 
-  Widget _platformView() => PlatformViewLink(
-        viewType: viewType,
-        surfaceFactory: (_, controller) => AndroidViewSurface(
-          controller: controller as AndroidViewController,
-          gestureRecognizers: const {},
-          hitTestBehavior: PlatformViewHitTestBehavior.opaque,
-        ),
-        onCreatePlatformView: (params) {
-          final view = PlatformViewsService.initExpensiveAndroidView(
-            id: params.id,
-            viewType: viewType,
-            layoutDirection: TextDirection.ltr,
-            onFocus: () => params.onFocusChanged(true),
-          )
-            ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
-            ..addOnPlatformViewCreatedListener(_created);
-          unawaited(view.create().catchError((Object _) => _fail('view')));
-          return view;
-        },
-      );
+  Widget _platformView() {
+    final backup = _backup;
+    return PlatformViewLink(
+      key: ValueKey(backup),
+      viewType: viewType,
+      surfaceFactory: (_, controller) => AndroidViewSurface(
+        controller: controller as AndroidViewController,
+        gestureRecognizers: const {},
+        hitTestBehavior: PlatformViewHitTestBehavior.opaque,
+      ),
+      onCreatePlatformView: (params) {
+        final view = PlatformViewsService.initExpensiveAndroidView(
+          id: params.id,
+          viewType: viewType,
+          creationParams: backup ? 'compat' : 'standard',
+          creationParamsCodec: const StandardMessageCodec(),
+          layoutDirection: TextDirection.ltr,
+          onFocus: () => params.onFocusChanged(true),
+        )
+          ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
+          ..addOnPlatformViewCreatedListener((id) {
+            if (backup == _backup) _created(id);
+          });
+        unawaited(view.create().catchError((Object _) {
+          if (backup == _backup) _fail('view');
+        }));
+        return view;
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -179,14 +202,20 @@ class _AndroidScannerViewState extends State<AndroidScannerView> {
       _size = box.biggest;
       final guide = ScannerOverlay.windowFor(_size);
       final status = !_streaming
-          ? (gu ? 'કૅમેરા શરૂ થાય છે' : 'Opening camera')
+          ? (_backup
+              ? (gu ? 'બીજો સ્કૅનર શરૂ થાય છે' : 'Opening backup scanner')
+              : (gu ? 'કૅમેરા શરૂ થાય છે' : 'Opening camera'))
           : !_frame
               ? (gu ? 'કોડ રીડર શરૂ થાય છે' : 'Starting reader')
-              : (gu ? 'કૅમેરા અને રીડર ચાલુ છે' : 'Camera and reader active');
+              : _backup
+                  ? (gu ? 'બીજો સ્કૅનર ચાલુ છે' : 'Backup scanner active')
+                  : (gu
+                      ? 'કૅમેરા અને રીડર ચાલુ છે'
+                      : 'Camera and reader active');
       return Stack(fit: StackFit.expand, children: [
         _platformView(),
         ScannerOverlay(window: guide),
-        if (widget.showStatus || !_streaming || !_frame)
+        if (widget.showStatus || _backup || !_streaming || !_frame)
           Positioned(
               top: 10,
               left: 12,

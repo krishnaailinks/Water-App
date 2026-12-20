@@ -5,6 +5,8 @@
 # and fails the release build. These classes are never loaded at runtime.
 -dontwarn com.google.android.play.core.**
 
-# Flutter and its plugins ship their own consumer ProGuard rules, so no blanket
-# keep is needed here. MainActivity is kept automatically because the manifest
-# names it.
+# ML Kit discovers these components by manifest name and invokes their
+# default constructors reflectively. The library rule only kept the classes.
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+}

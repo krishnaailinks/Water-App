@@ -1,18 +1,22 @@
 # Maruti Water camera test
 
-The test APK uses the Android application ID `com.krishnaailinks.marutiwater.dev.camera2`.
+The test APK uses the Android application ID `com.krishnaailinks.marutiwater.dev.camera3`.
 Keep the Play Store app installed. A previous developer build with the same
 ID and a different signing key can prevent installation. Check the ID before
 removing any developer build because uninstalling deletes its local data.
 
 ## On a phone
 
-1. Open **Maruti Water Test 2**. The two camera checks work with airplane mode on.
+1. Open **Maruti Water Test 3**. The two camera checks work with airplane mode on.
 2. Tap **Scan QR or barcode**, allow the camera, then point it at the test
    label on another screen. The first screen should show `MWS-COM-001013-Q-001`
    once. The example only checks decoding. No catalogue record is required.
-3. On Android the live view uses CameraX. If startup fails, record the code
-   in brackets. Tap **Phone camera**, photograph one QR code and accept it.
+3. The live view starts with CameraX and ML Kit. On a reader or camera
+   startup failure, it switches once to a second live scanner using Android's
+   older camera API and ZXing. Both run on the device. No switch is attempted
+   if camera permission is denied. Note whether the status shows **Camera
+   and reader active** or **Backup scanner active**. If both fail, record
+   the code in brackets. Tap **Phone camera**, photograph one QR code and accept it.
    Confirm that it returns to the same form. Try the Scan tab in the read-only
    preview too. The sample QR only validates decoding on the offline screen.
    Open the scanner again. Cancel gallery selection and check that the live
@@ -41,10 +45,16 @@ flutter pub get
 flutter test
 dart analyze
 flutter build apk --release --flavor dev --target lib/main_camera_test.dart \
-  --dart-define-from-file=config/dev.json --build-number=4
+  --dart-define-from-file=config/dev.json --build-number=5
+python3 scripts/check_scanner_apk.py build/app/outputs/flutter-apk/app-dev-release.apk
 ```
 
-Build number 4 is for this local test. The camera entry point refuses other
+The APK check reads the compiled DEX methods. It catches the missing
+public constructors for ML Kit's manifest registrars in Test 2. Class names
+alone cannot confirm that Android can initialize the reader. Run the check
+on each minified APK before device testing.
+
+Build number 5 is for this local test. The camera entry point refuses other
 flavors. Never distribute this APK as a Play release. The normal app starts
 from `lib/main.dart`. Use an isolated backend before testing actual writes,
 including stock movements, registrations, warranty claims and complaints.

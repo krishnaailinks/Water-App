@@ -103,9 +103,9 @@ android {
             dimension = "env"
             val cameraTest = project.findProperty("target")?.toString()
                 ?.endsWith("main_camera_test.dart") == true
-            applicationIdSuffix = if (cameraTest) ".dev.camera2" else ".dev"
+            applicationIdSuffix = if (cameraTest) ".dev.camera3" else ".dev"
             versionNameSuffix = "-dev"
-            resValue("string", "app_name", if (cameraTest) "Maruti Water Test 2" else "Maruti Water Test")
+            resValue("string", "app_name", if (cameraTest) "Maruti Water Test 3" else "Maruti Water Test")
         }
         create("prod") {
             dimension = "env"
@@ -160,6 +160,8 @@ dependencies {
     // mobile_scanner 5.2.3 bundles a 4 KB-aligned arm64 decoder in 17.2.
     // Keep scanning offline and support devices with 16 KB memory pages.
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("com.google.zxing:core:3.5.3")
+    testImplementation("junit:junit:4.13.2")
     // The CameraX 1.3.3 image processor is also limited to 4 KB.
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")

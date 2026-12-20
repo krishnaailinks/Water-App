@@ -108,7 +108,7 @@ class _CameraChecksState extends State<_CameraChecks> {
     final gu = Localizations.localeOf(context).languageCode == 'gu';
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Maruti Water Test 2')),
+      appBar: AppBar(title: const Text('Maruti Water Test 3')),
       body: SafeArea(
           child: ListView(
         padding: const EdgeInsets.all(22),

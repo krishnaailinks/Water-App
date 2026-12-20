@@ -37,6 +37,7 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late List<String> calls;
+  late List<String> modes;
   late List<MethodChannel> views;
   late _CameraIntent picker;
   late GoRouter router;
@@ -46,6 +47,7 @@ void main() {
     general = false;
     views = [];
     calls = [];
+    modes = [];
     picker = _CameraIntent();
     ImagePickerPlatform.instance = picker;
     messenger.setMockMethodCallHandler(
@@ -57,6 +59,9 @@ void main() {
       if (call.method == 'create') {
         expect(call.arguments['hybrid'], true);
         expect(call.arguments['viewType'], 'maruti/live-camera');
+        modes.add(const StandardMessageCodec().decodeMessage(
+                ByteData.sublistView(call.arguments['params'] as Uint8List))
+            as String);
         final channel =
             MethodChannel("maruti/live-camera/${call.arguments['id']}");
         views.add(channel);
@@ -139,11 +144,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await open(tester, []);
     expect(find.text('Scan a product'), findsOneWidget);
-    await event('failure', 'bind-test');
+    await event('failure', 'bind-NullPointerException');
     await tester.pump();
-    expect(find.textContaining('[bind-test]'), findsOneWidget);
     expect(find.text('Phone camera'), findsOneWidget);
-    await tester.tap(find.text('Retry'));
     for (int i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
@@ -152,6 +155,8 @@ void main() {
     await event('frame');
     await tester.pump(const Duration(seconds: 14));
     expect(find.byType(AndroidScannerView), findsOneWidget);
+    expect(modes, ['standard', 'compat']);
+    expect(find.text('Backup scanner active'), findsOneWidget);
     expect(find.textContaining('[preview]'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
@@ -204,12 +209,16 @@ void main() {
     await open(tester, result);
     await tester.pump(const Duration(seconds: 13));
     await tester.pump();
-    expect(find.textContaining('[preview]'), findsOneWidget);
-    expect(calls, ['start', 'stop']);
+    await tester.pump();
+    expect(modes, ['standard', 'compat']);
+    await event('failure', 'busy');
+    await tester.pump();
+    expect(find.textContaining('[preview / backup-busy]'), findsOneWidget);
+    expect(calls, ['start', 'stop', 'start', 'stop']);
     await tester.tap(find.byIcon(Icons.add_a_photo_outlined));
     await tester.pumpAndSettle();
     expect(picker.sources, [ImageSource.camera]);
-    expect(calls, ['start', 'stop', 'analyzeImage']);
+    expect(calls, ['start', 'stop', 'start', 'stop', 'analyzeImage']);
     expect(result, [_label]);
     expect(find.text('Existing warranty'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
@@ -230,7 +239,46 @@ void main() {
     expect(views, hasLength(2));
     await event('streaming');
     await tester.pump(const Duration(seconds: 13));
-    expect(find.textContaining('[frames]'), findsOneWidget);
+    await tester.pump();
+    await tester.pump();
+    expect(modes, ['standard', 'standard', 'compat']);
+    await event('failure', 'frames');
+    await tester.pump();
+    expect(find.textContaining('[frames / backup-frames]'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('backup scanner accepts one code after ML Kit startup fails',
+      (tester) async {
+    final result = <String?>[];
+    await open(tester, result);
+    await event('failure', 'reader-NullPointerException');
+    for (int i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(modes, ['standard', 'compat']);
+    await event('frame');
+    await event('streaming');
+    await event('labels', [
+      [_label, .5, .42]
+    ]);
+    await tester.pumpAndSettle();
+    expect(result, [_label]);
+    expect(calls, ['start', 'stop', 'start', 'stop']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('permission refusal never switches camera backends',
+      (tester) async {
+    await open(tester, []);
+    await event('failure', 'permission');
+    await tester.pump();
+    expect(modes, ['standard']);
+    expect(find.textContaining('[permission]'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    for (int i = 0; i < 5; i++) {
+      await tester.pump();
+    }
+    expect(modes, ['standard', 'standard']);
     await tester.pumpWidget(const SizedBox());
   });
 }

@@ -28,10 +28,15 @@ internal class MarutiCameraFactory(
     private val owner: LifecycleOwner,
     private val messenger: BinaryMessenger
 ) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
-    private var current: MarutiCamera? = null
+    private var current: PlatformView? = null
 
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
         current?.dispose()
+        if (args == "compat") {
+            return CompatCamera(context, messenger, viewId) {
+                if (current === it) current = null
+            }.also { current = it }
+        }
         return MarutiCamera(context, owner, messenger, viewId) {
             if (current === it) current = null
         }.also { current = it }
@@ -121,8 +126,10 @@ private class MarutiCamera(
         val ready = current.initializationFuture
         ready.addListener({
             if (closed || camera !== current) return@addListener
+            var step = "provider"
             try {
                 ready.get()
+                step = "lens"
                 val back = current.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
                 val front = current.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
                 if (!back && !front) {
@@ -130,16 +137,20 @@ private class MarutiCamera(
                     return@addListener
                 }
                 canFlip = back && front
+                step = "configure"
                 current.setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
                 current.cameraSelector = if (back) CameraSelector.DEFAULT_BACK_CAMERA
                     else CameraSelector.DEFAULT_FRONT_CAMERA
+                step = "reader"
                 attachReader(current)
+                step = "view"
                 preview.controller = current
+                step = "bind"
                 current.bindToLifecycle(owner)
             } catch (e: SecurityException) {
                 fail("permission")
             } catch (e: Exception) {
-                fail("bind-" + (e.cause ?: e).javaClass.simpleName)
+                fail("$step-" + (e.cause ?: e).javaClass.simpleName)
             }
         }, main)
     }
@@ -202,7 +213,7 @@ private class MarutiCamera(
         runCatching { camera?.clearImageAnalysisAnalyzer() }
         runCatching { camera?.unbind() }
         runCatching { preview.controller = null }
-        scanner?.close()
+        runCatching { scanner?.close() }
         scanner = null
         camera = null
         onClosed(this)
