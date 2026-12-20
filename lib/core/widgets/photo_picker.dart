@@ -15,41 +15,44 @@ abstract final class PhotoPicker {
   static bool _busy = false;
 
   static Future<XFile?> choose(BuildContext context,
-      {int? imageQuality}) async {
+      {int? imageQuality, MediaSource? initialSource}) async {
     if (_busy) return null;
     _busy = true;
     final l10n = context.l10n;
     try {
-      final source = await showModalBottomSheet<MediaSource>(
-        context: context,
-        builder: (sheetContext) => SafeArea(
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(Spacing.x5),
-                  child: Text(
-                    l10n.chooseSourceTitle,
-                    style: sheetContext.textTheme.titleMedium,
-                  ),
+      final source = initialSource ??
+          await showModalBottomSheet<MediaSource>(
+            context: context,
+            builder: (sheetContext) => SafeArea(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(Spacing.x5),
+                      child: Text(
+                        l10n.chooseSourceTitle,
+                        style: sheetContext.textTheme.titleMedium,
+                      ),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.photo_camera_outlined),
+                      title: Text(l10n.sourceCamera),
+                      onTap: () =>
+                          Navigator.pop(sheetContext, MediaSource.camera),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.photo_library_outlined),
+                      title: Text(l10n.sourceGallery),
+                      onTap: () =>
+                          Navigator.pop(sheetContext, MediaSource.gallery),
+                    ),
+                    const SizedBox(height: Spacing.x3),
+                  ],
                 ),
-                ListTile(
-                  leading: const Icon(Icons.photo_camera_outlined),
-                  title: Text(l10n.sourceCamera),
-                  onTap: () => Navigator.pop(sheetContext, MediaSource.camera),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.photo_library_outlined),
-                  title: Text(l10n.sourceGallery),
-                  onTap: () => Navigator.pop(sheetContext, MediaSource.gallery),
-                ),
-                const SizedBox(height: Spacing.x3),
-              ],
+              ),
             ),
-          ),
-        ),
-      );
+          );
       if (source == null || !context.mounted) return null;
       final permission = await MediaPermissions.request(source);
       if (!context.mounted) return null;

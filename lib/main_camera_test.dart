@@ -108,7 +108,7 @@ class _CameraChecksState extends State<_CameraChecks> {
     final gu = Localizations.localeOf(context).languageCode == 'gu';
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Maruti Water Test')),
+      appBar: AppBar(title: const Text('Maruti Water Test 2')),
       body: SafeArea(
           child: ListView(
         padding: const EdgeInsets.all(22),
@@ -117,8 +117,8 @@ class _CameraChecksState extends State<_CameraChecks> {
               style: theme.textTheme.headlineMedium),
           const SizedBox(height: 8),
           Text(gu
-              ? 'લૉગિન વિના લેબલ સ્કૅન કરો અથવા ફોટો લો. કોઈ માહિતી અપલોડ થશે નહીં.'
-              : 'Scan a product label or take a photo without signing in. Both checks work offline. Nothing is uploaded.'),
+              ? 'કૅમેરાની મંજૂરી આપો અને કોડ સ્કૅન કરો. સ્ક્રીન કાળી રહે તો ફોનના કૅમેરાથી કોડનો ફોટો લો. બંને તપાસ ઑફલાઇન ચાલે છે.'
+              : 'Allow the camera, then scan a label. If the live preview stays black, tap Phone camera and take a picture of the code. Both checks work offline.'),
           const SizedBox(height: 24),
           FilledButton.icon(
               onPressed: _opening ? null : _scan,

@@ -101,9 +101,11 @@ android {
     productFlavors {
         create("dev") {
             dimension = "env"
-            applicationIdSuffix = ".dev"
+            val cameraTest = project.findProperty("target")?.toString()
+                ?.endsWith("main_camera_test.dart") == true
+            applicationIdSuffix = if (cameraTest) ".dev.camera2" else ".dev"
             versionNameSuffix = "-dev"
-            resValue("string", "app_name", "Maruti Water Test")
+            resValue("string", "app_name", if (cameraTest) "Maruti Water Test 2" else "Maruti Water Test")
         }
         create("prod") {
             dimension = "env"
@@ -161,6 +163,8 @@ dependencies {
     // The CameraX 1.3.3 image processor is also limited to 4 KB.
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("androidx.camera:camera-mlkit-vision:1.4.2")
 }
 
 // Only configure the flavour actually being built.

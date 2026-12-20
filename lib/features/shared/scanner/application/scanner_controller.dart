@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:ui' show Size;
 
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -20,6 +21,9 @@ import '../../dealer/application/catalogue_controller.dart';
 import '../../dealer/application/product_lookup_controller.dart';
 
 part 'scanner_controller.g.dart';
+
+/// Kept overridable so tests can exercise both preview implementations.
+final nativeScannerProvider = Provider<bool>((ref) => Platform.isAndroid);
 
 /// Whether the operating system will let the camera run.
 enum ScannerPermission {
@@ -128,6 +132,7 @@ class ScannerState {
   const ScannerState({
     this.permission = ScannerPermission.unknown,
     this.camera,
+    this.nativeSession,
     this.isResolving = false,
   });
 
@@ -141,6 +146,9 @@ class ScannerState {
   /// it learns the instance was replaced after a hardware failure.
   final MobileScannerController? camera;
 
+  /// Only the visible Android view with this generation can deliver scans.
+  final int? nativeSession;
+
   /// Whether a scan is being resolved, or a resolved one is being opened.
   final bool isResolving;
 
@@ -153,6 +161,7 @@ class ScannerState {
       ScannerState(
         permission: permission ?? this.permission,
         camera: camera,
+        nativeSession: nativeSession,
         isResolving: isResolving ?? this.isResolving,
       );
 }
@@ -264,6 +273,9 @@ class ScannerController extends _$ScannerController {
     _owner = null;
     _generation++;
     return _enqueue(() async {
+      if (!_isDisposed && state.nativeSession != null) {
+        state = const ScannerState();
+      }
       await _camera?.stop();
     });
   }
@@ -458,6 +470,15 @@ class ScannerController extends _$ScannerController {
       return;
     }
     if (generation != _generation) return;
+
+    if (ref.read(nativeScannerProvider)) {
+      state = ScannerState(
+        permission: ScannerPermission.granted,
+        nativeSession: generation,
+      );
+      resumeScanning();
+      return;
+    }
 
     final camera = _camera ??= MobileScannerController(
       autoStart: false,

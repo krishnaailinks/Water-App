@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../../core/extensions/build_context_x.dart';
@@ -18,12 +17,14 @@ import '../../../../core/utils/product_code.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/app_empty_state.dart';
 import '../../../../core/widgets/app_snackbar.dart';
+import '../../../../core/widgets/photo_picker.dart';
 import '../../../../domain/enums/user_role.dart';
 import '../../../../domain/models/catalog_product.dart';
 import '../../../../domain/models/product_lookup.dart';
 import '../../../../domain/repositories/scan_repository.dart';
 import '../../../auth/application/session_controller.dart';
 import '../application/scanner_controller.dart';
+import 'widgets/android_scanner_view.dart';
 import 'widgets/manual_entry_sheet.dart';
 import 'widgets/scanner_overlay.dart';
 
@@ -180,7 +181,15 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     if (!_canScan) return;
     _busy = true;
     try {
-      if (pauseCamera) await _deactivate();
+      if (pauseCamera) {
+        final native =
+            ref.read(scannerControllerProvider).nativeSession != null;
+        await _deactivate();
+        // Let Android detach the live preview before handing the lens to
+        // another app. The picker can resume this activity before it returns.
+        if (native && mounted && _resumed)
+          await WidgetsBinding.instance.endOfFrame;
+      }
       if (!mounted || !_isVisible) return;
       await action();
     } finally {
@@ -307,14 +316,16 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     }
   }
 
-  Future<void> _openGalleryScan() async {
+  Future<void> _scanImage(MediaSource source) async {
     final BarcodeCapture? capture;
     try {
-      final image = await ImagePicker().pickImage(source: ImageSource.gallery);
+      final image = await PhotoPicker.choose(context, initialSource: source);
       if (!mounted || image == null) return;
       // A second controller's dispose() stops the singleton Android camera,
       // even if that controller was only used for a still image.
-      capture = await MobileScannerPlatform.instance.analyzeImage(image.path);
+      capture = await MobileScannerPlatform.instance
+          .analyzeImage(image.path)
+          .timeout(const Duration(seconds: 15));
     } catch (_) {
       if (mounted) AppSnackbar.error(context, context.l10n.scanNoQrFound);
       return;
@@ -422,7 +433,10 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
           Expanded(child: _buildViewfinder(state)),
           _BottomControlBar(
             onManualPressed: () => unawaited(_runExclusive(_openManualEntry)),
-            onGalleryPressed: () => unawaited(_runExclusive(_openGalleryScan)),
+            onGalleryPressed: () =>
+                unawaited(_runExclusive(() => _scanImage(MediaSource.gallery))),
+            onPhotoPressed: () =>
+                unawaited(_runExclusive(() => _scanImage(MediaSource.camera))),
             isSerialMode: isSerialMode,
           ),
         ],
@@ -440,7 +454,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
         return AppEmptyState(
           icon: Icons.videocam_off_outlined,
           title: l10n.scanCameraFailed,
-          message: l10n.errorGenericBody,
+          message: '${l10n.errorGenericBody} [camera-access]',
           actionLabel: l10n.actionRetry,
           onAction: () => unawaited(_activate(retry: true)),
         );
@@ -461,6 +475,25 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
           onAction: () => unawaited(_openSettings()),
         );
       case ScannerPermission.granted:
+        final session = state.nativeSession;
+        if (session != null &&
+            _scanner.ownsCamera(this) &&
+            TickerMode.valuesOf(context).enabled) {
+          return AndroidScannerView(
+            key: ValueKey(session),
+            resolving: state.isResolving,
+            showStatus: widget.mode == ScanMode.readLabel,
+            onRetry: () => unawaited(_activate(retry: true)),
+            onCode: (code) {
+              if (mounted &&
+                  ref.read(scannerControllerProvider).nativeSession ==
+                      session) {
+                unawaited(_handleDetection(
+                    BarcodeCapture(barcodes: [Barcode(rawValue: code)])));
+              }
+            },
+          );
+        }
         final camera = state.camera;
         if (camera == null ||
             !_scanner.ownsCamera(this) ||
@@ -960,11 +993,13 @@ class _BottomControlBar extends StatelessWidget {
   const _BottomControlBar({
     required this.onManualPressed,
     required this.onGalleryPressed,
+    required this.onPhotoPressed,
     required this.isSerialMode,
   });
 
   final VoidCallback onManualPressed;
   final VoidCallback onGalleryPressed;
+  final VoidCallback onPhotoPressed;
   final bool isSerialMode;
 
   @override
@@ -980,29 +1015,36 @@ class _BottomControlBar extends StatelessWidget {
         top: false,
         child: Padding(
           padding: const EdgeInsets.all(Spacing.x3),
-          child: Row(
-            children: <Widget>[
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            AppButton(
+              label: Localizations.localeOf(context).languageCode == 'gu'
+                  ? 'ફોનના કૅમેરાથી કોડનો ફોટો લો'
+                  : 'Phone camera',
+              icon: Icons.add_a_photo_outlined,
+              onPressed: onPhotoPressed,
+            ),
+            const SizedBox(height: Spacing.x2),
+            Row(children: [
               Expanded(
-                child: AppButton(
-                  label: isSerialMode
-                      ? 'Enter Serial Manually'
-                      : l10n.scanManualEntry,
-                  icon: Icons.keyboard_outlined,
-                  onPressed: onManualPressed,
-                  variant: AppButtonVariant.secondary,
-                ),
-              ),
-              const SizedBox(width: Spacing.x3),
+                  child: AppButton(
+                label: isSerialMode &&
+                        Localizations.localeOf(context).languageCode != 'gu'
+                    ? 'Type serial'
+                    : l10n.scanManualEntry,
+                icon: Icons.keyboard_outlined,
+                onPressed: onManualPressed,
+                variant: AppButtonVariant.secondary,
+              )),
+              const SizedBox(width: Spacing.x2),
               Expanded(
-                child: AppButton(
-                  label: l10n.scanFromGallery,
-                  icon: Icons.photo_library_outlined,
-                  onPressed: onGalleryPressed,
-                  variant: AppButtonVariant.secondary,
-                ),
-              ),
-            ],
-          ),
+                  child: AppButton(
+                label: l10n.scanFromGallery,
+                icon: Icons.photo_library_outlined,
+                onPressed: onGalleryPressed,
+                variant: AppButtonVariant.secondary,
+              )),
+            ]),
+          ]),
         ),
       ),
     );
