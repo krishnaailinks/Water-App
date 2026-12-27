@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 
 PACKAGE = "com.krishnaailinks.marutiwater"
 LAST_PLAY_CODE = 6
-UPLOAD_CERT_SHA256 = "9ce89764e56ca021fe9d4781624dfccf8106eb72a4d04c423de14d8c98905508"
+UPLOAD_CERT_SHA256 = "afb8adebe1f4659f835a785ec3762d690e9f051129b4f6bcb31068c2d077aef4"
 
 REPO = Path(__file__).resolve().parent.parent
 PUBSPEC = REPO / "pubspec.yaml"
