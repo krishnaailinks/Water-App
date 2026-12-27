@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/config/app_config.dart';
 import '../../../core/errors/app_failure.dart';
 import '../../../core/extensions/build_context_x.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/app_error_state.dart';
+import '../../../core/widgets/brand_wordmark.dart';
 import '../application/auth_controller.dart';
 import '../application/session_controller.dart';
 
@@ -25,6 +26,7 @@ class SplashScreen extends ConsumerWidget {
     final session = ref.watch(sessionControllerProvider);
 
     return Scaffold(
+      backgroundColor: AppColors.surface,
       body: SafeArea(
         child: session.when(
           skipLoadingOnRefresh: false,
@@ -64,28 +66,24 @@ class _SplashBrand extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Container(
-            height: 72,
-            width: 72,
-            decoration: const BoxDecoration(
-              color: AppColors.primary,
-              borderRadius: AppRadius.cardAll,
-            ),
-            child: const Icon(
-              Icons.water_drop_rounded,
-              color: AppColors.surface,
-              size: 36,
-            ),
+    return const Center(
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Image(
+            image: AssetImage(BrandWordmark.asset),
+            width: 166,
+            height: 75.5,
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.high,
+            semanticLabel: AppConfig.companyName,
           ),
-          const SizedBox(height: Spacing.x8),
-          const SizedBox(
-            height: 20,
-            width: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
+          Padding(
+            padding: EdgeInsets.only(top: Spacing.x8 * 5),
+            child: SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
           ),
         ],
       ),

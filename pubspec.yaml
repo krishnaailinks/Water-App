@@ -58,6 +58,7 @@ flutter:
 
   assets:
     - assets/fonts/
+    - assets/brand/mws.png
 
   fonts:
     - family: Inter

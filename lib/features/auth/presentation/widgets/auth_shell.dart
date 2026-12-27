@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 
-import '../../../../core/config/app_config.dart';
 import '../../../../core/extensions/build_context_x.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
+import '../../../../core/widgets/brand_wordmark.dart';
 
 /// Shared page frame for the signed-out screens.
 ///
@@ -50,7 +49,7 @@ class AuthShell extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: <Widget>[
-                        const BrandMark(),
+                        const BrandWordmark(),
                         const SizedBox(height: Spacing.x8),
                         Text(
                           title,
@@ -76,54 +75,6 @@ class AuthShell extends StatelessWidget {
           },
         ),
       ),
-    );
-  }
-}
-
-/// The Maruti Water lockup: a tinted droplet tile beside the company name.
-class BrandMark extends StatelessWidget {
-  /// Creates the brand lockup.
-  const BrandMark({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: <Widget>[
-        Container(
-          height: 44,
-          width: 44,
-          decoration: const BoxDecoration(
-            color: AppColors.primary,
-            borderRadius: AppRadius.cardAll,
-          ),
-          child: const Icon(
-            Icons.water_drop_rounded,
-            color: AppColors.surface,
-            size: 24,
-          ),
-        ),
-        const SizedBox(width: Spacing.x3),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Text(
-                AppConfig.companyName,
-                style: context.textTheme.titleMedium?.copyWith(
-                  color: AppColors.ink,
-                ),
-              ),
-              Text(
-                AppConfig.companyLocation,
-                style: context.textTheme.bodySmall?.copyWith(
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 }

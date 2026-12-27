@@ -55,6 +55,9 @@ coverage/
 
 # Test files & temporary media
 *.png
+!assets/brand/mws.png
+!android/app/src/main/res/drawable-xxxhdpi/mws_*.png
+!store/play-icon.png
 test_rpc*.json
 
 # Signing material. Losing or leaking the upload key means a new app listing,
