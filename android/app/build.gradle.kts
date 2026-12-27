@@ -1,5 +1,12 @@
 import java.util.Properties
 
+plugins {
+    id("com.android.application")
+    id("kotlin-android")
+    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    id("dev.flutter.flutter-gradle-plugin")
+}
+
 // A production release must use the registered Play upload key.
 val keystoreProperties = Properties().apply {
     val file = rootProject.file("key.properties")
@@ -14,13 +21,6 @@ val hasReleaseKeystore = releaseStore != null &&
     listOf("storePassword", "keyAlias", "keyPassword").all {
         !keystoreProperties.getProperty(it).isNullOrBlank()
     }
-
-plugins {
-    id("com.android.application")
-    id("kotlin-android")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
-    id("dev.flutter.flutter-gradle-plugin")
-}
 
 flutter {
     source = "../.."
