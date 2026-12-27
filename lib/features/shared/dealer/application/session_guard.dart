@@ -65,6 +65,19 @@ class SessionGuard {
 
 /// The application-wide [SessionGuard].
 @Riverpod(keepAlive: true)
-SessionGuard sessionGuard(Ref<SessionGuard> ref) => SessionGuard(
-  () => ref.read(sessionControllerProvider.notifier).reload(),
-);
+SessionGuard sessionGuard(Ref<SessionGuard> ref) {
+  final lastCheck = Stopwatch();
+  return SessionGuard(() async {
+    // A guest cannot lose an approval. Several protected images can also
+    // fail in the same frame; one profile check is enough for the whole grid.
+    final session = ref.read(sessionControllerProvider).asData?.value;
+    if (session is! SessionSignedIn) return;
+    if (lastCheck.isRunning && lastCheck.elapsed < const Duration(seconds: 5)) {
+      return;
+    }
+    lastCheck
+      ..reset()
+      ..start();
+    await ref.read(sessionControllerProvider.notifier).reload();
+  });
+}

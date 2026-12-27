@@ -20,6 +20,11 @@ enum PriceError {
 
   /// MRP was entered as zero or negative.
   mrpNotPositive,
+
+  /// New products require a customer amount or the printed MRP.
+  customerMissing,
+  customerInvalid,
+  customerAboveMrp,
 }
 
 /// A pricing oddity worth surfacing that does not block saving.
@@ -34,7 +39,7 @@ enum PriceWarning {
   zeroMargin,
 }
 
-/// The outcome of checking a product's three prices against each other.
+/// The outcome of checking a product's prices against each other.
 class PriceValidation {
   /// Creates a validation result.
   const PriceValidation({required this.errors, required this.warnings});
@@ -55,19 +60,31 @@ class PriceValidation {
 /// it is surfaced prominently; it is a warning rather than an error because the
 /// owner may be correcting a stale MRP rather than mispricing.
 abstract final class PriceRules {
-  /// Checks the three raw field values as the owner typed them.
+  /// Checks the raw field values as the owner typed them.
   static PriceValidation check({
     required String wholesale,
     required String retail,
     String mrp = '',
+    String customer = '',
   }) {
     final errors = <PriceError>{};
     final warnings = <PriceWarning>{};
 
-    final wholesaleValue = _parse(wholesale);
-    final retailValue = _parse(retail);
+    final wholesaleValue = parseAmount(wholesale);
+    final retailValue = parseAmount(retail);
     final trimmedMrp = mrp.trim();
-    final mrpValue = trimmedMrp.isEmpty ? null : _parse(trimmedMrp);
+    final mrpValue = parseAmount(trimmedMrp);
+
+    if (customer.trim().isEmpty) {
+      if (trimmedMrp.isEmpty) errors.add(PriceError.customerMissing);
+    } else {
+      final customerValue = parseAmount(customer);
+      if (customerValue == null || customerValue <= 0) {
+        errors.add(PriceError.customerInvalid);
+      } else if (mrpValue != null && mrpValue > 0 && customerValue > mrpValue) {
+        errors.add(PriceError.customerAboveMrp);
+      }
+    }
 
     if (wholesale.trim().isEmpty) {
       errors.add(PriceError.wholesaleMissing);
@@ -116,5 +133,13 @@ abstract final class PriceRules {
     return PriceValidation(errors: errors, warnings: warnings);
   }
 
-  static double? _parse(String raw) => double.tryParse(raw.trim());
+  /// Validate the entire input before previewing a margin or writing a price.
+  static double? parseAmount(String raw) {
+    final text = raw.trim();
+    // Match the product table's numeric(10, 2) money columns.
+    if (!RegExp(r'^(?:\d{1,8}(?:\.\d{0,2})?|\.\d{1,2})$').hasMatch(text)) {
+      return null;
+    }
+    return double.tryParse(text);
+  }
 }

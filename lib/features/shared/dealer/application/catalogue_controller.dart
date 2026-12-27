@@ -8,9 +8,12 @@ import '../../../../core/errors/app_failure.dart';
 import '../../../../core/utils/app_logger.dart';
 import '../../../../data/cache/hive_catalogue_cache.dart';
 import '../../../../data/repositories/supabase_catalog_repository.dart';
+import '../../../../domain/enums/account_status.dart';
 import '../../../../domain/enums/product_category.dart';
 import '../../../../domain/models/catalog_product.dart';
 import '../../../../domain/models/catalogue_snapshot.dart';
+import '../../../../domain/repositories/catalogue_cache.dart';
+import '../../../auth/application/session_controller.dart';
 import 'session_guard.dart';
 
 part 'catalogue_controller.g.dart';
@@ -26,6 +29,9 @@ enum CatalogueSource {
 
 /// How the catalogue list is ordered.
 enum CatalogueSort {
+  /// Catalogue order, matching the category filter and PDF.
+  category,
+
   /// Alphabetical by product name.
   name,
 
@@ -77,13 +83,14 @@ class CatalogueState {
     DateTime? fetchedAt,
     bool? isExpired,
     bool? isRefreshing,
-  }) => CatalogueState(
-    products: products ?? this.products,
-    source: source ?? this.source,
-    fetchedAt: fetchedAt ?? this.fetchedAt,
-    isExpired: isExpired ?? this.isExpired,
-    isRefreshing: isRefreshing ?? this.isRefreshing,
-  );
+  }) =>
+      CatalogueState(
+        products: products ?? this.products,
+        source: source ?? this.source,
+        fetchedAt: fetchedAt ?? this.fetchedAt,
+        isExpired: isExpired ?? this.isExpired,
+        isRefreshing: isRefreshing ?? this.isRefreshing,
+      );
 }
 
 /// Loads the dealer catalogue, preferring the network and falling back to disk.
@@ -94,8 +101,24 @@ class CatalogueState {
 /// a request that may never complete.
 @Riverpod(keepAlive: true)
 class CatalogueController extends _$CatalogueController {
+  int _generation = 0;
+
   @override
   Future<CatalogueState> build() async {
+    final cache = ref.watch(catalogueCacheProvider);
+    final auth = ref.watch(sessionControllerProvider);
+    final session = auth.asData?.value;
+    ref.onDispose(() => _generation++);
+    if (auth.isLoading ||
+        session == null ||
+        (session is SessionSignedIn &&
+            session.profile.status != AccountStatus.approved)) {
+      return CatalogueState(
+        products: const [],
+        source: CatalogueSource.cache,
+        fetchedAt: ref.read(nowProvider)(),
+      );
+    }
     // Watching connectivity means a dealer walking back into signal gets a
     // fresh catalogue without touching anything.
     ref.listen<AsyncValue<List<ConnectivityResult>>>(
@@ -111,7 +134,7 @@ class CatalogueController extends _$CatalogueController {
       },
     );
 
-    return _load();
+    return _load(cache, _generation);
   }
 
   /// Whether any transport in [results] can actually carry a request.
@@ -123,29 +146,16 @@ class CatalogueController extends _$CatalogueController {
       results != null &&
       results.any((ConnectivityResult r) => r != ConnectivityResult.none);
 
-  Future<CatalogueState> _load() async {
-    final cache = ref.read(catalogueCacheProvider);
+  Future<CatalogueState> _load(CatalogueCache cache, int generation) async {
     final result = await ref.read(catalogRepositoryProvider).fetchCatalogue();
+    // Riverpod ignores stale build results, but side effects (cache writes,
+    // refreshing the user's profile) must also stay in the original session.
+    if (generation != _generation) throw const SessionRevokedFailure();
 
     final failure = result.failureOrNull;
     if (failure == null) {
       final products = result.valueOrNull!;
       final previous = cache.readCatalogue();
-
-      // A catalogue that just went from "products" to "none" is the signature
-      // of a suspension, not of the owner deleting their entire stock.
-      // catalog_view carries `where is_approved()` inside it, so a suspended
-      // dealer is handed zero rows rather than an error — this is the only
-      // place that silence is visible. The guard re-reads the profile and the
-      // router acts only if the status really changed, so the cost of being
-      // wrong is one query.
-      if (products.isEmpty && (previous?.products.isNotEmpty ?? false)) {
-        AppLog.warn(
-          'Catalogue emptied while a cached copy has products; '
-          'verifying the account is still approved',
-        );
-        ref.read(sessionGuardProvider).verifyStillApproved();
-      }
 
       final snapshot = CatalogueSnapshot(
         products: products,
@@ -154,6 +164,13 @@ class CatalogueController extends _$CatalogueController {
       // Written before returning so a crash on the very next frame still
       // leaves a usable offline catalogue behind.
       await cache.writeCatalogue(snapshot);
+      // A suspended dealer gets zero rows. Store the empty result before
+      // reloading their profile so the next load cannot trigger a loop.
+      if (generation == _generation &&
+          products.isEmpty &&
+          (previous?.products.isNotEmpty ?? false)) {
+        ref.read(sessionGuardProvider).verifyStillApproved();
+      }
 
       return CatalogueState(
         products: products,
@@ -165,7 +182,7 @@ class CatalogueController extends _$CatalogueController {
     // A revoked session is not an offline condition. Showing a cached
     // catalogue to a dealer the owner has just suspended would be exactly the
     // wrong response, so it propagates and the guard routes them out.
-    if (failure is SessionRevokedFailure) {
+    if (failure is SessionRevokedFailure || failure is PermissionFailure) {
       throw failure;
     }
 
@@ -188,7 +205,11 @@ class CatalogueController extends _$CatalogueController {
   /// Reloads from the server, showing the loading state.
   Future<void> refresh() async {
     ref.invalidateSelf();
-    await future;
+    try {
+      await future;
+    } on AppFailure {
+      // The screen renders the provider's error and retry action.
+    }
   }
 
   /// Reloads from the server without disturbing what is on screen.
@@ -197,21 +218,27 @@ class CatalogueController extends _$CatalogueController {
   /// has data: replacing a visible list with a skeleton because the network
   /// came back would be a worse experience than the offline banner.
   Future<void> refreshSilently() async {
-    final current = state.valueOrNull;
+    final current = state.asData?.value;
     if (current == null || current.isRefreshing) {
       return;
     }
 
+    final generation = _generation;
+    final cache = ref.read(catalogueCacheProvider);
     state = AsyncValue<CatalogueState>.data(
       current.copyWith(isRefreshing: true),
     );
 
     final result = await ref.read(catalogRepositoryProvider).fetchCatalogue();
+    if (generation != _generation) return;
     final failure = result.failureOrNull;
 
     if (failure != null) {
-      if (failure is SessionRevokedFailure) {
-        ref.read(sessionGuardProvider).reportRevoked();
+      if (failure is SessionRevokedFailure || failure is PermissionFailure) {
+        state =
+            AsyncValue.error(failure, failure.stackTrace ?? StackTrace.current);
+        ref.read(sessionGuardProvider).handle(failure);
+        return;
       }
       // A failed silent refresh leaves the existing data alone. It failed
       // silently on purpose.
@@ -226,7 +253,8 @@ class CatalogueController extends _$CatalogueController {
       products: products,
       fetchedAt: ref.read(nowProvider)(),
     );
-    await ref.read(catalogueCacheProvider).writeCatalogue(snapshot);
+    await cache.writeCatalogue(snapshot);
+    if (generation != _generation) return;
 
     state = AsyncValue<CatalogueState>.data(
       CatalogueState(
@@ -235,6 +263,9 @@ class CatalogueController extends _$CatalogueController {
         fetchedAt: snapshot.fetchedAt,
       ),
     );
+    if (products.isEmpty && current.products.isNotEmpty) {
+      ref.read(sessionGuardProvider).verifyStillApproved();
+    }
   }
 
   /// Finds a product in the loaded catalogue by its code.
@@ -242,7 +273,7 @@ class CatalogueController extends _$CatalogueController {
   /// This is what makes the scanner work offline: the cached catalogue is
   /// already in memory, so a scan resolves with no network at all.
   CatalogProduct? findInLoaded(String productCode) {
-    final loaded = state.valueOrNull?.products;
+    final loaded = state.asData?.value.products;
     if (loaded == null) {
       return null;
     }
@@ -275,8 +306,7 @@ class CatalogueQueryController extends _$CatalogueQueryController {
   }
 
   /// Applies a category filter, or clears it when [category] is null.
-  void setCategory(ProductCategory? category) =>
-      state = CatalogueQuery(
+  void setCategory(ProductCategory? category) => state = CatalogueQuery(
         searchTerm: state.searchTerm,
         category: category,
         sort: state.sort,
@@ -298,7 +328,7 @@ class CatalogueQuery {
   const CatalogueQuery({
     this.searchTerm = '',
     this.category,
-    this.sort = CatalogueSort.name,
+    this.sort = CatalogueSort.category,
   });
 
   /// Free-text search over name, model number and product code.
@@ -322,21 +352,21 @@ class CatalogueQuery {
     String? searchTerm,
     ProductCategory? category,
     CatalogueSort? sort,
-  }) => CatalogueQuery(
-    searchTerm: searchTerm ?? this.searchTerm,
-    category: category ?? this.category,
-    sort: sort ?? this.sort,
-  );
+  }) =>
+      CatalogueQuery(
+        searchTerm: searchTerm ?? this.searchTerm,
+        category: category ?? this.category,
+        sort: sort ?? this.sort,
+      );
 }
 
 /// The catalogue after search, filter and sort have been applied.
 ///
-/// Out-of-stock products are pushed to the end of every ordering. A dealer
-/// scrolling a price list is shopping, and something they cannot buy today
-/// belongs below everything they can.
+/// The home view groups products by category, with available products first
+/// within each group. Explicit name and price sorts span all visible categories.
 @riverpod
 List<CatalogProduct> visibleCatalogue(Ref<List<CatalogProduct>> ref) {
-  final state = ref.watch(catalogueControllerProvider).valueOrNull;
+  final state = ref.watch(catalogueControllerProvider).asData?.value;
   if (state == null) {
     return const <CatalogProduct>[];
   }
@@ -364,15 +394,25 @@ List<CatalogProduct> visibleCatalogue(Ref<List<CatalogProduct>> ref) {
   }).toList();
 
   filtered.sort((CatalogProduct a, CatalogProduct b) {
+    if (query.sort == CatalogueSort.category && a.category != b.category) {
+      return a.category.index.compareTo(b.category.index);
+    }
     if (a.inStock != b.inStock) {
       return a.inStock ? -1 : 1;
     }
-    return switch (query.sort) {
-      CatalogueSort.name =>
-        a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-      CatalogueSort.priceAscending => a.price.compareTo(b.price),
-      CatalogueSort.priceDescending => b.price.compareTo(a.price),
-    };
+    if (query.sort == CatalogueSort.priceAscending ||
+        query.sort == CatalogueSort.priceDescending) {
+      if (a.hasCustomerPrice != b.hasCustomerPrice) {
+        return a.hasCustomerPrice ? -1 : 1;
+      }
+      if (a.hasCustomerPrice && a.price != b.price) {
+        return query.sort == CatalogueSort.priceAscending
+            ? a.price.compareTo(b.price)
+            : b.price.compareTo(a.price);
+      }
+    }
+    final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    return byName != 0 ? byName : a.productCode.compareTo(b.productCode);
   });
 
   return filtered;
@@ -382,7 +422,8 @@ List<CatalogProduct> visibleCatalogue(Ref<List<CatalogProduct>> ref) {
 @Riverpod(keepAlive: true)
 Stream<List<ConnectivityResult>> connectivity(
   Ref<AsyncValue<List<ConnectivityResult>>> ref,
-) => Connectivity().onConnectivityChanged;
+) =>
+    Connectivity().onConnectivityChanged;
 
 /// The current time, injectable so cache expiry is testable.
 ///

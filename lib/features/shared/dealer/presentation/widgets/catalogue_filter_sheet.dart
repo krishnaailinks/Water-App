@@ -124,6 +124,7 @@ class CatalogueFilterSheet extends ConsumerWidget {
 String _sortLabel(BuildContext context, CatalogueSort sort) {
   final l10n = context.l10n;
   return switch (sort) {
+    CatalogueSort.category => l10n.filterCategory,
     CatalogueSort.name => l10n.catalogueSortName,
     CatalogueSort.priceAscending => l10n.catalogueSortPriceLow,
     CatalogueSort.priceDescending => l10n.catalogueSortPriceHigh,

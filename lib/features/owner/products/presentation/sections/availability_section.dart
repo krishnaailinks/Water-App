@@ -49,8 +49,9 @@ class AvailabilitySection extends ConsumerWidget {
             if (val == null || val.trim().isEmpty) {
               return 'Stock quantity is required';
             }
-            if (int.tryParse(val.trim()) == null) {
-              return 'Enter a valid number';
+            final count = int.tryParse(val.trim());
+            if (count == null || count < 0 || count > 2147483647) {
+              return l10n.formCheckStock;
             }
             return null;
           },

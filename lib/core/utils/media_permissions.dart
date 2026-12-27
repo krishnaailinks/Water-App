@@ -2,7 +2,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'app_logger.dart';
 
-/// Which media source the owner picked in the chooser sheet.
+/// Which media source the user picked in the chooser sheet.
 enum MediaSource {
   /// Take a new photograph.
   camera,
@@ -24,23 +24,25 @@ enum MediaPermissionResult {
   permanentlyDenied,
 }
 
-/// Runtime permission checks for capturing product photography.
-///
-/// Only the camera needs one. Gallery picking goes through the platform photo
-/// picker, which hands back a single user-chosen file and therefore requires no
-/// runtime grant on any supported Android version; asking for storage access
-/// there would be a prompt the user cannot benefit from refusing.
-///
-/// `image_picker` alone returns a bare null when the camera is refused, which
-/// cannot distinguish "not now" from "never ask again". Those need different
-/// interfaces: one offers a retry, the other has to send the user to Settings.
+/// Camera permission is shared by QR scanning and photo capture. Gallery
+/// picks receive a grant for one image from the system picker.
 abstract final class MediaPermissions {
+  static Future<MediaPermissionResult>? _cameraRequest;
+
   /// Requests access for [source] and reports what happened.
-  static Future<MediaPermissionResult> request(MediaSource source) async {
+  static Future<MediaPermissionResult> request(MediaSource source) {
     if (source == MediaSource.gallery) {
-      return MediaPermissionResult.granted;
+      return Future.value(MediaPermissionResult.granted);
     }
 
+    // Android can resume the activity before the permission result arrives.
+    // Share the pending request. Never cache the user's choice across resumes.
+    return _cameraRequest ??= _requestCamera().whenComplete(() {
+      _cameraRequest = null;
+    });
+  }
+
+  static Future<MediaPermissionResult> _requestCamera() async {
     final status = await Permission.camera.request();
 
     if (status.isGranted || status.isLimited) {

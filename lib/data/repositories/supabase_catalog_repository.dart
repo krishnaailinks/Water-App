@@ -11,15 +11,12 @@ import '../../core/utils/app_logger.dart';
 import '../../domain/models/catalog_product.dart';
 import '../../domain/repositories/catalog_repository.dart';
 import '../supabase/supabase_providers.dart';
+import 'catalogue_pages.dart';
 
 part 'supabase_catalog_repository.g.dart';
 
-/// The dealer-facing catalogue, read from `catalog_view`.
-///
-/// This class never names the `products` table. It could not usefully do so:
-/// the RLS policies in 0011 give a dealer zero rows there. The single price
-/// column arrives already resolved from the caller's role inside the database,
-/// so nothing here selects, filters or hides a price — there is only ever one.
+/// The customer catalogue must never select either dealer cost, even from
+/// an older server whose legacy price column depends on the caller's role.
 class SupabaseCatalogRepository implements CatalogRepository {
   /// Creates a repository over an initialised client.
   SupabaseCatalogRepository(this._client);
@@ -27,16 +24,38 @@ class SupabaseCatalogRepository implements CatalogRepository {
   final SupabaseClient _client;
 
   static const String _view = 'catalog_view';
+  static const _details =
+      'id,product_code,name,category,in_stock,specifications,model_number,'
+      'description,capacity,mrp,warranty_months,primary_image_path';
   static const String _imagesView = 'catalog_images_view';
   static const String _bucket = 'product-images';
 
   /// How long a display URL stays valid.
   static const int _signedUrlSeconds = 60 * 60;
 
+  Future<List<Map<String, dynamic>>> _read({String? code}) async {
+    Future<List<Map<String, dynamic>>> query(String amount) async {
+      final request = _client.from(_view).select('$_details,$amount');
+      if (code != null) return request.eq('product_code', code);
+      return readCataloguePages(request);
+    }
+
+    try {
+      return await query('customer_price');
+    } on PostgrestException catch (error) {
+      // During migration a legacy server can safely show only the MRP.
+      // No role-based 'price' column is requested on either path.
+      if (error.code != '42703' || !error.message.contains('customer_price')) {
+        rethrow;
+      }
+      return query('customer_price:mrp');
+    }
+  }
+
   @override
   Future<Result<List<CatalogProduct>>> fetchCatalogue() async {
     try {
-      final rows = await _client.from(_view).select().order('name');
+      final rows = await _read();
       return Success<List<CatalogProduct>>(
         rows.map(CatalogProduct.fromJson).toList(),
       );
@@ -48,11 +67,8 @@ class SupabaseCatalogRepository implements CatalogRepository {
   @override
   Future<Result<CatalogProduct?>> findByCode(String productCode) async {
     try {
-      final row = await _client
-          .from(_view)
-          .select()
-          .eq('product_code', productCode)
-          .maybeSingle();
+      final rows = await _read(code: productCode);
+      final row = rows.isEmpty ? null : rows.single;
 
       // A null row is a legitimate answer, not a failure: the code was well
       // formed and simply matches nothing this dealer may see. The scanner

@@ -73,3 +73,38 @@ config/dev_test_accounts.md
 
 # Generated owner login for the production Supabase project. Local only.
 config/owner_login.md
+
+# Workspace-only backend tools and credentials
+node_modules/
+supabase/.temp/
+supabase/.branches/
+config/local-dev.json
+*.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+android/.kotlin/
+
+# Keep portable launch settings when starting a fresh repository.
+!.idea/
+.idea/*
+!.idea/modules.xml
+!.idea/runConfigurations/
+.idea/runConfigurations/*
+!.idea/runConfigurations/Maruti_Water_Dev.xml
+!maruti_water.iml
+!android/maruti_water_android.iml
+!.vscode/
+.vscode/*
+!.vscode/launch.json
+
+# Local migration and release artifacts
+*.aab
+*.apk
+*.dump
+*.backup
+*.pem
+*.sql.gz
+*.sql.zip
+__pycache__/

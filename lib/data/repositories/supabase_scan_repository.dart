@@ -31,33 +31,12 @@ class SupabaseScanRepository implements ScanRepository {
     required UserRole role,
   }) async {
     try {
-      // Atomic RPC for stock decrement + scan_events insert
-      try {
-        await _client.rpc<dynamic>(
-          'record_product_scan_dispatch',
-          params: <String, dynamic>{
-            'p_product_identifier': productId,
-            'p_source': source.name,
-          },
-        );
-        return const Success<void>(null);
-      } catch (rpcErr) {
-        AppLog.warn('record_product_scan_dispatch RPC failed: $rpcErr');
-        if (rpcErr is PostgrestException) {
-          if (rpcErr.code == 'P0001' || rpcErr.message.contains('Stock depleted')) {
-            return ResultFailure<void>(
-              ServerFailure(cause: rpcErr),
-            );
-          }
-          if (rpcErr.code == '42501') {
-            return ResultFailure<void>(
-              PermissionFailure(cause: rpcErr),
-            );
-          }
-        }
+      // A lookup records analytics only, including on older installations
+      // where a dispatch RPC would subtract stock just for viewing a label.
+      if (_client.auth.currentUser == null) {
+        return const ResultFailure(
+            AuthFailure(AuthFailureReason.sessionExpired));
       }
-
-      // Fallback path if RPC is not installed on DB yet
       await _client.from('scan_events').insert(<String, dynamic>{
         'product_id': productId,
         'scanned_by': _client.auth.currentUser?.id,
@@ -70,6 +49,10 @@ class SupabaseScanRepository implements ScanRepository {
       // Logged, never surfaced. A dealer holding a phone at a barcode must not
       // be told the scan failed because the telemetry insert did.
       AppLog.warn('Could not record a scan event', error, stackTrace);
+      if (error is PostgrestException && error.code == '42501') {
+        return ResultFailure(
+            PermissionFailure(cause: error, stackTrace: stackTrace));
+      }
       if (error is SocketException || error is HttpException) {
         return ResultFailure<void>(
           NetworkFailure(cause: error, stackTrace: stackTrace),

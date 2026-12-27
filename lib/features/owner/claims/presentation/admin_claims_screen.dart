@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/errors/app_failure.dart';
+import '../../../../core/widgets/app_error_state.dart';
 import '../../../../core/extensions/build_context_x.dart';
 import '../../../../core/router/app_routes.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -38,7 +40,7 @@ class _AdminWarrantyClaimsScreenState
           status: _selectedStatusFilter,
         ).then((res) => res.fold(
               onSuccess: (claims) => claims,
-              onFailure: (_) => <WarrantyClaim>[],
+              onFailure: (failure) => throw failure,
             ));
   }
 
@@ -141,8 +143,10 @@ class _AdminWarrantyClaimsScreenState
                 }
 
                 if (snapshot.hasError) {
-                  return Center(
-                    child: Text('Error loading claims: ${snapshot.error}'),
+                  final error = snapshot.error;
+                  return AppErrorState(
+                    failure: error is AppFailure ? error : UnexpectedFailure(cause: error),
+                    onRetry: () => setState(_loadClaims),
                   );
                 }
 

@@ -586,10 +586,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get fieldMrpLabel => 'MRP';
 
   @override
-  String get fieldWholesaleLabel => 'Wholesale price';
+  String get fieldWholesaleLabel => 'Wholesaler price';
 
   @override
-  String get fieldRetailLabel => 'Retail price';
+  String get fieldRetailLabel => 'Retailer price';
 
   @override
   String get specDetailsLabel => 'Detailed specifications';
@@ -1070,15 +1070,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dealerResetPassword => 'Send password reset';
 
   @override
-  String get dealerResetPasswordTitle => 'Send a reset link?';
+  String get dealerResetPasswordTitle => 'Send a password reset code?';
 
   @override
   String dealerResetPasswordBody(String firm) {
-    return '$firm will get an email with a link to set a new password. You will not see the password.';
+    return '$firm will receive an email code. Ask them to choose Forgot password and then I already have a code.';
   }
 
   @override
-  String get dealerResetPasswordSent => 'Reset link sent';
+  String get dealerResetPasswordSent => 'Password reset email requested';
 
   @override
   String get dashboardTitle => 'Dashboard';
@@ -1260,7 +1260,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get moreExportCatalogueHelp =>
-      'Both price columns. Do not share with dealers.';
+      'Includes private dealer prices. Keep this copy for the owner.';
 
   @override
   String get moreExportDealers => 'Export dealer list (CSV)';
@@ -1878,4 +1878,355 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get scanMultipleQrFound =>
       'Multiple QR codes found. Please select an image containing one QR code.';
+
+  @override
+  String get customerPrice => 'Customer price';
+
+  @override
+  String get customerPriceHelp =>
+      'Shown in the catalogue, shared messages and quotations. Leave blank to use MRP.';
+
+  @override
+  String get customerPriceMissing => 'Enter a customer price or MRP.';
+
+  @override
+  String get customerPriceAboveMrp => 'Customer price cannot exceed MRP.';
+
+  @override
+  String get askForPrice => 'Ask for price';
+
+  @override
+  String get dealerMyPrices => 'My prices';
+
+  @override
+  String get privateWholesalePrices => 'Private wholesale prices';
+
+  @override
+  String get privatePricesHint =>
+      'Only you can see your rates here. Show the catalogue to customers.';
+
+  @override
+  String get privatePricesUnavailable =>
+      'Sign in with an approved wholesaler account to see your prices.';
+
+  @override
+  String get privatePricesLoadError =>
+      'Could not load your prices. Check your connection and try again.';
+
+  @override
+  String get remindersTitle => 'Replacement reminders';
+
+  @override
+  String get remindersSubtitle =>
+      'Schedule WhatsApp messages for filters, nozzles and other parts.';
+
+  @override
+  String get reminderNew => 'Add reminder';
+
+  @override
+  String get reminderEdit => 'Edit reminder';
+
+  @override
+  String get reminderSave => 'Schedule reminder';
+
+  @override
+  String get reminderSaved => 'Reminder scheduled';
+
+  @override
+  String get reminderCancelTitle => 'Cancel this reminder?';
+
+  @override
+  String get reminderKeep => 'Keep it';
+
+  @override
+  String get reminderCancelled => 'Cancelled';
+
+  @override
+  String get reminderPart => 'Part to replace';
+
+  @override
+  String get reminderFilter => 'Filter';
+
+  @override
+  String get reminderFilterTitle => 'Filter change';
+
+  @override
+  String get reminderFilterAction => 'Set filter reminder';
+
+  @override
+  String get reminderFilterPrompt =>
+      'Would the customer like a WhatsApp reminder to change the filter?';
+
+  @override
+  String get reminderAfterInstallation => 'After installation, at 10 am IST';
+
+  @override
+  String get reminderFromToday => 'From today, at 10 am IST';
+
+  @override
+  String get reminderTwoYears => '2 years';
+
+  @override
+  String reminderPreset(int months) {
+    String _temp0 = intl.Intl.pluralLogic(
+      months,
+      locale: localeName,
+      other: '$months months',
+      one: '1 month',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get reminderAutomation =>
+      'Automatic delivery requires WhatsApp to be enabled on the server.';
+
+  @override
+  String get reminderFilterDuplicate =>
+      'A filter reminder is already scheduled. Contact the admin to change or cancel it.';
+
+  @override
+  String get reminderFilterUnavailable =>
+      'Could not confirm the reminder. Check with the admin before trying again.';
+
+  @override
+  String get reminderFilterDenied =>
+      'You can only set a filter reminder for your own registrations with an approved wholesaler account.';
+
+  @override
+  String get reminderNozzle => 'Nozzle';
+
+  @override
+  String get reminderMobile => 'WhatsApp mobile number';
+
+  @override
+  String get reminderPhoneError =>
+      'Enter a valid Indian mobile number with 10 digits.';
+
+  @override
+  String get reminderSchedule => 'Send once on WhatsApp';
+
+  @override
+  String get reminderDate => 'Select a date';
+
+  @override
+  String get reminderTime => 'Select a time';
+
+  @override
+  String get reminderTimeZone => 'India time (IST) · UTC+05:30';
+
+  @override
+  String get reminderFuture => 'Choose a future date and time in India.';
+
+  @override
+  String get reminderConsent =>
+      'The customer agreed to receive this replacement reminder on WhatsApp at this number.';
+
+  @override
+  String get reminderConsentError =>
+      'Confirm the customer’s permission before scheduling.';
+
+  @override
+  String get reminderSearch => 'Search customer, phone, product or part';
+
+  @override
+  String get reminderEmpty => 'No reminders yet';
+
+  @override
+  String get reminderEmptyHint =>
+      'Add a reminder here or start from a product registration to use the customer’s details.';
+
+  @override
+  String get reminderNoMatch => 'No matching reminders';
+
+  @override
+  String get reminderNoMatchHint => 'Change the search or status filter.';
+
+  @override
+  String get reminderActive => 'Upcoming';
+
+  @override
+  String get reminderHistory => 'History';
+
+  @override
+  String get reminderAttention => 'Needs attention';
+
+  @override
+  String get reminderPending => 'Scheduled';
+
+  @override
+  String get reminderLate => 'Overdue';
+
+  @override
+  String get reminderSending => 'Sending';
+
+  @override
+  String get reminderSent => 'Accepted by WhatsApp';
+
+  @override
+  String get reminderFailed => 'Send failed';
+
+  @override
+  String get reminderUnknown => 'Status unknown';
+
+  @override
+  String get reminderCheck =>
+      'Check the WhatsApp send status before scheduling another message.';
+
+  @override
+  String get reminderDuplicate =>
+      'This reminder is already scheduled. Check the list before adding another.';
+
+  @override
+  String get reminderChanged =>
+      'This reminder changed or is no longer pending. Refresh the list.';
+
+  @override
+  String get reminderMissingRegistration =>
+      'The registration or customer details have changed. Refresh the registrations and try again.';
+
+  @override
+  String get reminderNotEnabled =>
+      'The reminder service is not set up yet. Contact the administrator.';
+
+  @override
+  String get reminderInvalid =>
+      'Check the customer details, part name, consent and scheduled time.';
+
+  @override
+  String get reminderOwnerOnly =>
+      'Only an approved owner can manage reminders.';
+
+  @override
+  String get reminderSaveError =>
+      'Could not confirm the change. Refresh the list before trying again.';
+
+  @override
+  String get reminderTextError => 'Use one line with up to 100 characters.';
+
+  @override
+  String get reminderCancelAll =>
+      'Cancel all pending reminders for this number';
+
+  @override
+  String get reminderCancelAllConfirm => 'Cancel all';
+
+  @override
+  String get reminderCancelOne => 'Cancel one';
+
+  @override
+  String get reminderCancelDone => 'Reminders cancelled';
+
+  @override
+  String get reminderCancelOneDone => 'Reminder cancelled';
+
+  @override
+  String get formChooseCategory => 'Choose a product category.';
+
+  @override
+  String get formCheckPrices =>
+      'Check the customer price or MRP and both dealer prices.';
+
+  @override
+  String get formCheckStock => 'Enter a valid stock quantity of zero or more.';
+
+  @override
+  String get formPhotosRetry =>
+      'Product saved. The photos could not be updated. Tap Save to retry.';
+
+  @override
+  String get formDuplicateCode =>
+      'This product code is already in use. Choose another or leave it blank for a new product.';
+
+  @override
+  String get formCodeLocked =>
+      'This code is already on printed labels. Keep the original code.';
+
+  @override
+  String get formAutomaticCode => 'Optional · Auto if blank';
+
+  @override
+  String get photosReplace => 'Replace photo';
+
+  @override
+  String get photosReplaceFailed =>
+      'Photo upload failed. Your previous photo is still saved.';
+
+  @override
+  String get forgotPassword => 'Forgot password?';
+
+  @override
+  String get resetTitle => 'Reset password';
+
+  @override
+  String get recoveryEmailHelp => 'Enter the email you use to sign in.';
+
+  @override
+  String get sendCode => 'Email a code';
+
+  @override
+  String get alreadyHaveCode => 'I already have a code';
+
+  @override
+  String get resendCode => 'Send another code';
+
+  @override
+  String get codeLabel => 'Verification code';
+
+  @override
+  String get resetSent =>
+      'If this email has an account, check its inbox and spam folder for the code.';
+
+  @override
+  String get resetReverify =>
+      'Check your email for a code to confirm this password change.';
+
+  @override
+  String get badCode =>
+      'The code is invalid or expired. Check it or request a new one.';
+
+  @override
+  String get resetComplete =>
+      'Password updated. Sign in with the new password.';
+
+  @override
+  String get passwordReuse =>
+      'Choose a different password from your current one.';
+
+  @override
+  String get passwordPolicy =>
+      'Use a stronger password with letters, numbers and symbols.';
+
+  @override
+  String get passwordLoginAgain =>
+      'Please sign in again or use Forgot password.';
+
+  @override
+  String get reminderRegistrationDeleted =>
+      'This also removes all reminders linked to this registration.';
+
+  @override
+  String get reminderRegistrationChanged =>
+      'Changing the customer’s name or mobile number cancels pending reminders for this registration. Confirm consent again to set new reminders.';
+
+  @override
+  String get reminderContactHelp =>
+      'To change the name or number, edit the registration first.';
+
+  @override
+  String get registerPurchase => 'Register purchase';
+
+  @override
+  String get purchaseSaved => 'Purchase registered';
+
+  @override
+  String get purchaseReminderPrompt =>
+      'Schedule a WhatsApp reminder to replace a filter, nozzle or another part?';
+
+  @override
+  String get registrationListTitle => 'Product registrations';
+
+  @override
+  String get registrationListHint =>
+      'Manage warranties and replacement reminders';
 }

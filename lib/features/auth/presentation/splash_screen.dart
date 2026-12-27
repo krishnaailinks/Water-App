@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/errors/app_failure.dart';
+import '../../../core/extensions/build_context_x.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/app_error_state.dart';
+import '../application/auth_controller.dart';
 import '../application/session_controller.dart';
 
 /// Cold-start screen.
@@ -25,14 +27,31 @@ class SplashScreen extends ConsumerWidget {
     return Scaffold(
       body: SafeArea(
         child: session.when(
+          skipLoadingOnRefresh: false,
           loading: () => const _SplashBrand(),
           data: (_) => const _SplashBrand(),
-          error: (Object error, StackTrace stackTrace) => AppErrorState(
-            failure: error is AppFailure
-                ? error
-                : UnexpectedFailure(cause: error, stackTrace: stackTrace),
-            onRetry: () =>
-                ref.read(sessionControllerProvider.notifier).reload(),
+          error: (Object error, StackTrace stackTrace) => Center(
+            child: SingleChildScrollView(
+              child: Column(
+                children: [
+                  AppErrorState(
+                    failure: error is AppFailure
+                        ? error
+                        : UnexpectedFailure(
+                            cause: error, stackTrace: stackTrace),
+                    onRetry: () =>
+                        ref.read(sessionControllerProvider.notifier).reload(),
+                  ),
+                  TextButton(
+                    onPressed: ref.watch(authControllerProvider).isLoading
+                        ? null
+                        : () =>
+                            ref.read(authControllerProvider.notifier).signOut(),
+                    child: Text(context.l10n.actionSignOut),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

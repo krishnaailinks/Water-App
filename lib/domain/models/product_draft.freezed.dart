@@ -454,6 +454,7 @@ mixin _$ProductDraft {
   String get capacity => throw _privateConstructorUsedError;
   ProductCategory? get category => throw _privateConstructorUsedError;
   String get mrp => throw _privateConstructorUsedError;
+  String get customerPrice => throw _privateConstructorUsedError;
   String get wholesalePrice => throw _privateConstructorUsedError;
   String get retailPrice => throw _privateConstructorUsedError;
   int get warrantyMonths => throw _privateConstructorUsedError;
@@ -489,6 +490,7 @@ abstract class $ProductDraftCopyWith<$Res> {
       String capacity,
       ProductCategory? category,
       String mrp,
+      String customerPrice,
       String wholesalePrice,
       String retailPrice,
       int warrantyMonths,
@@ -525,6 +527,7 @@ class _$ProductDraftCopyWithImpl<$Res, $Val extends ProductDraft>
     Object? capacity = null,
     Object? category = freezed,
     Object? mrp = null,
+    Object? customerPrice = null,
     Object? wholesalePrice = null,
     Object? retailPrice = null,
     Object? warrantyMonths = null,
@@ -563,6 +566,10 @@ class _$ProductDraftCopyWithImpl<$Res, $Val extends ProductDraft>
       mrp: null == mrp
           ? _value.mrp
           : mrp // ignore: cast_nullable_to_non_nullable
+              as String,
+      customerPrice: null == customerPrice
+          ? _value.customerPrice
+          : customerPrice // ignore: cast_nullable_to_non_nullable
               as String,
       wholesalePrice: null == wholesalePrice
           ? _value.wholesalePrice
@@ -635,6 +642,7 @@ abstract class _$$ProductDraftImplCopyWith<$Res>
       String capacity,
       ProductCategory? category,
       String mrp,
+      String customerPrice,
       String wholesalePrice,
       String retailPrice,
       int warrantyMonths,
@@ -669,6 +677,7 @@ class __$$ProductDraftImplCopyWithImpl<$Res>
     Object? capacity = null,
     Object? category = freezed,
     Object? mrp = null,
+    Object? customerPrice = null,
     Object? wholesalePrice = null,
     Object? retailPrice = null,
     Object? warrantyMonths = null,
@@ -707,6 +716,10 @@ class __$$ProductDraftImplCopyWithImpl<$Res>
       mrp: null == mrp
           ? _value.mrp
           : mrp // ignore: cast_nullable_to_non_nullable
+              as String,
+      customerPrice: null == customerPrice
+          ? _value.customerPrice
+          : customerPrice // ignore: cast_nullable_to_non_nullable
               as String,
       wholesalePrice: null == wholesalePrice
           ? _value.wholesalePrice
@@ -774,6 +787,7 @@ class _$ProductDraftImpl extends _ProductDraft {
       this.capacity = '',
       this.category,
       this.mrp = '',
+      this.customerPrice = '',
       this.wholesalePrice = '',
       this.retailPrice = '',
       this.warrantyMonths = 12,
@@ -810,6 +824,9 @@ class _$ProductDraftImpl extends _ProductDraft {
   @override
   @JsonKey()
   final String mrp;
+  @override
+  @JsonKey()
+  final String customerPrice;
   @override
   @JsonKey()
   final String wholesalePrice;
@@ -868,7 +885,7 @@ class _$ProductDraftImpl extends _ProductDraft {
 
   @override
   String toString() {
-    return 'ProductDraft(name: $name, modelNumber: $modelNumber, description: $description, capacity: $capacity, category: $category, mrp: $mrp, wholesalePrice: $wholesalePrice, retailPrice: $retailPrice, warrantyMonths: $warrantyMonths, stockQuantity: $stockQuantity, inStock: $inStock, isActive: $isActive, specifications: $specifications, images: $images, isManualCode: $isManualCode, customCode: $customCode, extraMetadata: $extraMetadata, id: $id, productCode: $productCode)';
+    return 'ProductDraft(name: $name, modelNumber: $modelNumber, description: $description, capacity: $capacity, category: $category, mrp: $mrp, customerPrice: $customerPrice, wholesalePrice: $wholesalePrice, retailPrice: $retailPrice, warrantyMonths: $warrantyMonths, stockQuantity: $stockQuantity, inStock: $inStock, isActive: $isActive, specifications: $specifications, images: $images, isManualCode: $isManualCode, customCode: $customCode, extraMetadata: $extraMetadata, id: $id, productCode: $productCode)';
   }
 
   @override
@@ -886,6 +903,8 @@ class _$ProductDraftImpl extends _ProductDraft {
             (identical(other.category, category) ||
                 other.category == category) &&
             (identical(other.mrp, mrp) || other.mrp == mrp) &&
+            (identical(other.customerPrice, customerPrice) ||
+                other.customerPrice == customerPrice) &&
             (identical(other.wholesalePrice, wholesalePrice) ||
                 other.wholesalePrice == wholesalePrice) &&
             (identical(other.retailPrice, retailPrice) ||
@@ -920,6 +939,7 @@ class _$ProductDraftImpl extends _ProductDraft {
         capacity,
         category,
         mrp,
+        customerPrice,
         wholesalePrice,
         retailPrice,
         warrantyMonths,
@@ -952,6 +972,7 @@ abstract class _ProductDraft extends ProductDraft {
       final String capacity,
       final ProductCategory? category,
       final String mrp,
+      final String customerPrice,
       final String wholesalePrice,
       final String retailPrice,
       final int warrantyMonths,
@@ -979,6 +1000,8 @@ abstract class _ProductDraft extends ProductDraft {
   ProductCategory? get category;
   @override
   String get mrp;
+  @override
+  String get customerPrice;
   @override
   String get wholesalePrice;
   @override

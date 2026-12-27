@@ -1,20 +1,9 @@
 import 'package:flutter/foundation.dart';
 
 import '../../../../domain/enums/user_role.dart';
-import '../../../../l10n/generated/app_localizations.dart';
 
-/// Everything that differs between the wholesaler build and the retailer build.
-///
-/// Both dealer roles run the same screens off the same controllers. Only three
-/// things separate them: the paths they live on, the word printed above the
-/// price, and the wording of the quotation they hand out. Naming those three
-/// here — rather than forking the feature folder — is what keeps a fix to the
-/// catalogue a fix for both roles rather than for whichever one was noticed.
-///
-/// This is emphatically NOT where the price comes from. `catalog_view` resolves
-/// that from the caller's role inside the database and hands the app a single
-/// figure with no second number beside it. This object only decides what to
-/// call the figure that arrived.
+/// Role-specific navigation and quotation terms. All prices on these
+/// routes are public customer prices.
 @immutable
 class DealerExperience {
   /// Creates the configuration for one dealer role.
@@ -26,7 +15,6 @@ class DealerExperience {
     required this.accountRoute,
     required this.passwordRoute,
     required this.productRoute,
-    required this.priceLabel,
     required this.quotation,
   });
 
@@ -53,13 +41,6 @@ class DealerExperience {
 
   /// Builds the path of the product screen for a printed product code.
   final String Function(String productCode) productRoute;
-
-  /// The label printed above the one price this role receives.
-  ///
-  /// A function of the localiser rather than a plain string because the label
-  /// has to follow the device language, and the object is built long before
-  /// any `BuildContext` exists.
-  final String Function(AppLocalizations l10n) priceLabel;
 
   /// The wording of the quotation this role exports.
   final QuotationStyle quotation;

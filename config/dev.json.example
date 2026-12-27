@@ -1,7 +1,7 @@
 {
   "APP_FLAVOR": "dev",
-  "SUPABASE_URL": "https://YOUR-DEV-PROJECT-REF.supabase.co",
-  "SUPABASE_ANON_KEY": "YOUR-DEV-PUBLIC-ANON-KEY",
+  "SUPABASE_URL": "http://10.0.2.2:54321",
+  "SUPABASE_ANON_KEY": "",
   "SENTRY_DSN": "",
   "SENTRY_RELEASE": "com.krishnaailinks.marutiwater.dev"
 }

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -16,6 +17,8 @@ import '../../domain/models/profile.dart';
 import '../../domain/repositories/dealer_repository.dart';
 import '../supabase/supabase_providers.dart';
 
+import 'password_service.dart';
+
 part 'supabase_dealer_repository.g.dart';
 
 /// Supabase-backed dealer administration.
@@ -25,7 +28,8 @@ part 'supabase_dealer_repository.g.dart';
 /// database decides what is permitted.
 class SupabaseDealerRepository implements DealerRepository {
   /// Creates a repository over an initialised client.
-  SupabaseDealerRepository(this._client);
+  SupabaseDealerRepository(this._client, {this.passwordTransport});
+  final http.Client? passwordTransport;
 
   final SupabaseClient _client;
 
@@ -102,10 +106,10 @@ class SupabaseDealerRepository implements DealerRepository {
       final row = rows.first as Map<String, dynamic>;
       return Success<DealerCounts>(
         DealerCounts(
-          pending: (row['pending'] as num?)?.toInt() ?? 0,
-          wholesalers: (row['wholesalers'] as num?)?.toInt() ?? 0,
-          retailers: (row['retailers'] as num?)?.toInt() ?? 0,
-          suspended: (row['suspended'] as num?)?.toInt() ?? 0,
+          pending: ((row['pending_count'] ?? row['pending']) as num?)?.toInt() ?? 0,
+          wholesalers: ((row['wholesaler_count'] ?? row['wholesalers']) as num?)?.toInt() ?? 0,
+          retailers: ((row['retailer_count'] ?? row['retailers']) as num?)?.toInt() ?? 0,
+          suspended: ((row['suspended_count'] ?? row['suspended']) as num?)?.toInt() ?? 0,
         ),
       );
     } on Object catch (error, stackTrace) {
@@ -116,15 +120,15 @@ class SupabaseDealerRepository implements DealerRepository {
   @override
   Future<Result<DealerActivity>> activity(String userId) async {
     try {
-      final rows = await _client.rpc<List<dynamic>>(
+      final response = await _client.rpc<dynamic>(
         'dealer_activity',
         params: <String, dynamic>{'p_user': userId},
       );
-      if (rows.isEmpty) {
+      final row = (response is List ? response.firstOrNull : response) as Map?;
+      if (row == null) {
         return const Success<DealerActivity>(DealerActivity(totalScans: 0));
       }
-      final row = rows.first as Map<String, dynamic>;
-      final lastActive = row['last_active'] as String?;
+      final lastActive = (row['last_scan_at'] ?? row['last_active']) as String?;
       return Success<DealerActivity>(
         DealerActivity(
           totalScans: (row['total_scans'] as num?)?.toInt() ?? 0,
@@ -180,7 +184,9 @@ class SupabaseDealerRepository implements DealerRepository {
   @override
   Future<Result<void>> sendPasswordReset(String email) async {
     try {
-      await _client.auth.resetPasswordForEmail(email);
+      final recovery = recoveryClient(httpClient: passwordTransport);
+      try { await recovery.resetPasswordForEmail(email.trim()); }
+      finally { recovery.dispose(); }
       return const Success<void>(null);
     } on Object catch (error, stackTrace) {
       return ResultFailure<void>(_map(error, stackTrace));
@@ -230,7 +236,8 @@ class SupabaseDealerRepository implements DealerRepository {
 
   Future<Result<Profile>> _rpc(String name, Map<String, dynamic> params) async {
     try {
-      final row = await _client.rpc<Map<String, dynamic>>(name, params: params);
+      final result = await _client.rpc<dynamic>(name, params: params);
+      final row = (result is List ? result.single : result) as Map<String, dynamic>;
       return Success<Profile>(Profile.fromJson(row));
     } on Object catch (error, stackTrace) {
       return ResultFailure<Profile>(_map(error, stackTrace));
@@ -262,4 +269,5 @@ class SupabaseDealerRepository implements DealerRepository {
 /// The application-wide [DealerRepository].
 @Riverpod(keepAlive: true)
 DealerRepository dealerRepository(Ref<DealerRepository> ref) =>
-    SupabaseDealerRepository(ref.watch(supabaseClientProvider));
+    SupabaseDealerRepository(ref.watch(supabaseClientProvider),
+      passwordTransport: ref.watch(passwordTransportProvider));

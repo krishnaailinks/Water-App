@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../../../core/extensions/build_context_x.dart';
 import '../../../../../core/theme/app_colors.dart';
@@ -11,7 +10,8 @@ import '../../../../../core/theme/app_spacing.dart';
 import '../../../../../core/utils/product_code.dart';
 import '../../../../../core/widgets/app_button.dart';
 import '../../../../../core/widgets/app_text_field.dart';
-import '../../../../../domain/models/catalog_product.dart';
+import '../../../../../data/repositories/supabase_product_registration_repository.dart';
+import '../../../unit/presentation/widgets/unit_label_picker.dart';
 import '../../application/scanner_controller.dart';
 
 /// Typing a product code when the camera cannot read it.
@@ -25,9 +25,9 @@ class ManualEntrySheet extends ConsumerStatefulWidget {
   /// Creates the sheet.
   const ManualEntrySheet({super.key});
 
-  /// Opens the sheet, returning the product the typed code resolved to.
-  static Future<CatalogProduct?> show(BuildContext context) =>
-      showModalBottomSheet<CatalogProduct>(
+  /// Opens the sheet, returning the resolved product or individual unit.
+  static Future<ScanOutcome?> show(BuildContext context) =>
+      showModalBottomSheet<ScanOutcome>(
         context: context,
         isScrollControlled: true,
         builder: (_) => const ManualEntrySheet(),
@@ -73,25 +73,33 @@ class _ManualEntrySheetState extends ConsumerState<ManualEntrySheet> {
       _isSubmitting = true;
     });
 
-    final outcome = await ref
-        .read(scannerControllerProvider.notifier)
-        .resolve(code);
+    final choice = await resolveUnitInput(
+      context,
+      ref.read(productRegistrationRepositoryProvider),
+      code,
+      isCurrent: () => mounted,
+    );
+    if (!mounted) return;
+    final selected = choice.valueOrNull;
+    if (selected == null) {
+      setState(() {
+        _error = choice.isSuccess ? null : l10n.scanLookupFailed;
+        _isSubmitting = false;
+      });
+      return;
+    }
+    final outcome =
+        await ref.read(scannerControllerProvider.notifier).resolve(selected);
 
     if (!mounted) {
       return;
     }
 
     switch (outcome) {
-      case ScanMatched(:final product):
-        // The sheet hands the product back rather than navigating itself, so
-        // the scan is logged and the route pushed in exactly one place no
-        // matter which way the code arrived.
-        Navigator.of(context).pop(product);
-      case ScanUnitMatched(:final unit):
-        if (mounted) {
-          Navigator.of(context).pop();
-          context.push('/unit/${unit.serialNumber}');
-        }
+      case ScanMatched() || ScanUnitMatched():
+        // Navigate from the scanner after this sheet has closed, so the
+        // live camera stays paused until the detail screen closes.
+        Navigator.of(context).pop(outcome);
       case ScanRejected(:final reason):
         unawaited(HapticFeedback.heavyImpact());
         setState(() {
@@ -130,12 +138,11 @@ class _ManualEntrySheetState extends ConsumerState<ManualEntrySheet> {
               ),
               const SizedBox(height: Spacing.x5),
               AppTextField(
-                label: l10n.createdCodeLabel,
+                label: unitInputLabel(context),
                 controller: _controller,
-                hint: l10n.scanManualHint,
-                helperText: l10n.scanManualHelp,
+                hint: '001',
                 prefixIcon: Icons.qr_code_2_rounded,
-                maxLength: ProductCode.length,
+                maxLength: ProductCode.maxInputLength,
                 textCapitalization: TextCapitalization.characters,
                 textInputAction: TextInputAction.done,
                 inputFormatters: const <TextInputFormatter>[
@@ -145,6 +152,8 @@ class _ManualEntrySheetState extends ConsumerState<ManualEntrySheet> {
                 onChanged: _handleChanged,
                 onSubmitted: (String _) => unawaited(_submit()),
               ),
+              const SizedBox(height: Spacing.x2),
+              Text(unitInputHelp(context), style: context.textTheme.bodySmall),
               if (error != null) ...<Widget>[
                 const SizedBox(height: Spacing.x2),
                 Row(
@@ -171,7 +180,7 @@ class _ManualEntrySheetState extends ConsumerState<ManualEntrySheet> {
               AppButton(
                 label: l10n.actionContinue,
                 onPressed: () => unawaited(_submit()),
-                isLoading: _isSubmitting,
+                isLoading: _isSubmitting && (ModalRoute.isCurrentOf(context) ?? true),
               ),
             ],
           ),
@@ -194,8 +203,9 @@ class _UpperCaseFormatter extends TextInputFormatter {
   TextEditingValue formatEditUpdate(
     TextEditingValue oldValue,
     TextEditingValue newValue,
-  ) => TextEditingValue(
-    text: newValue.text.toUpperCase(),
-    selection: newValue.selection,
-  );
+  ) =>
+      TextEditingValue(
+        text: newValue.text.toUpperCase(),
+        selection: newValue.selection,
+      );
 }

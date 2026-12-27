@@ -16,6 +16,7 @@ import '../../../../core/widgets/app_search_field.dart';
 import '../../../../core/widgets/brand_wordmark.dart';
 import '../../../../domain/models/product.dart';
 import '../application/product_list_controller.dart';
+import 'widgets/add_stock_dialog.dart';
 import 'widgets/product_card.dart';
 import 'widgets/product_filter_sheet.dart';
 import 'widgets/product_list_skeleton.dart';
@@ -98,13 +99,33 @@ class _ProductListScreenState extends ConsumerState<ProductListScreen> {
             label: Text(l10n.actionPrintLabels),
           ),
           const SizedBox(height: Spacing.x3),
-          FloatingActionButton.extended(
-            heroTag: 'add_product_fab',
-            onPressed: () => context.push(AppRoutes.ownerProductNew),
-            backgroundColor: AppColors.primary,
-            foregroundColor: AppColors.surface,
-            icon: const Icon(Icons.add_rounded),
-            label: Text(l10n.actionAddProduct),
+          Padding(
+            padding: const EdgeInsets.only(left: Spacing.x4),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: Spacing.x2,
+              runSpacing: Spacing.x2,
+              children: [
+                FloatingActionButton.extended(
+                  heroTag: 'add_stock_fab',
+                  onPressed: () => AddStockDialog.show(context),
+                  extendedPadding: const EdgeInsets.symmetric(horizontal: Spacing.x3),
+                  backgroundColor: AppColors.primaryTint,
+                  foregroundColor: AppColors.primaryDark,
+                  icon: const Icon(Icons.inventory_2_outlined, size: 18),
+                  label: Text(AddStockDialog.title(context)),
+                ),
+                FloatingActionButton.extended(
+                  heroTag: 'add_product_fab',
+                  onPressed: () => context.push(AppRoutes.ownerProductNew),
+                  extendedPadding: const EdgeInsets.symmetric(horizontal: Spacing.x3),
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: AppColors.surface,
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: Text(l10n.actionAddProduct),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -224,7 +245,7 @@ class _ProductList extends StatelessWidget {
           Spacing.x4,
           Spacing.x2,
           Spacing.x4,
-          Spacing.x10 * 2,
+          Spacing.x10 * 5,
         ),
         itemCount: state.products.length + (state.hasMore ? 1 : 0),
         separatorBuilder: (_, __) => const SizedBox(height: Spacing.x3),

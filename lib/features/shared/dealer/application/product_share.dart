@@ -47,7 +47,10 @@ String buildShareMessage({
     '*${product.name}*',
     if (model.isNotEmpty) model,
     '${l10n.shareCodeLabel}: ${product.productCode}',
-    '${l10n.sharePriceLabel}: ${AppFormat.rupees(product.price)}',
+    if (product.hasCustomerPrice)
+      '${l10n.sharePriceLabel}: ${AppFormat.rupees(product.price)}'
+    else
+      l10n.askForPrice,
   ];
 
   final specifications = _specificationLines(product: product, l10n: l10n);

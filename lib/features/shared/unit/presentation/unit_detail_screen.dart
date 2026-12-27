@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/errors/app_failure.dart';
 import '../../../../core/extensions/build_context_x.dart';
+import '../../../../core/router/app_routes.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -16,7 +17,10 @@ import '../../../../core/widgets/app_error_state.dart';
 import '../../../../core/widgets/app_skeleton.dart';
 import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../data/repositories/supabase_product_registration_repository.dart';
+import '../../../../domain/enums/user_role.dart';
 import '../../../../domain/models/product_lookup.dart';
+import '../../../auth/application/session_controller.dart';
+import 'registration_reminder.dart';
 
 /// Screen displaying product and warranty details for a scanned product barcode.
 class UnitDetailScreen extends ConsumerWidget {
@@ -33,6 +37,7 @@ class UnitDetailScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final unitAsync = ref.watch(_unitProvider(serialNumber));
+    final session = ref.watch(sessionControllerProvider).asData?.value;
 
     return Scaffold(
       appBar: AppBar(
@@ -57,6 +62,13 @@ class UnitDetailScreen extends ConsumerWidget {
             );
           }
 
+          final role = reminderRole(session, unit);
+          final canRegister = unit.registration == null &&
+              unit.status == 'available' &&
+              session is SessionSignedIn &&
+              session.profile.isApproved &&
+              (session.profile.role == UserRole.owner ||
+                  session.profile.role == UserRole.wholesaler);
           return SingleChildScrollView(
             padding: const EdgeInsets.all(Spacing.x4),
             child: Column(
@@ -74,8 +86,30 @@ class UnitDetailScreen extends ConsumerWidget {
                 _WarrantyDetailsCard(unit: unit),
                 const SizedBox(height: Spacing.x6),
 
-                // Primary Action: Raise Complaint linked to Product
+                if (canRegister) ...[
+                  AppButton(
+                    label: l10n.registerPurchase,
+                    icon: Icons.app_registration_rounded,
+                    onPressed: () async {
+                      final route = Uri(
+                          path: AppRoutes.productRegistration,
+                          queryParameters: {'serialNumber': unit.serialNumber});
+                      final saved =
+                          await context.push<ProductLookup>(route.toString());
+                      if (context.mounted && saved != null) {
+                        ref.invalidate(_unitProvider(serialNumber));
+                      }
+                    },
+                  ),
+                  const SizedBox(height: Spacing.x3),
+                ] else if (role != null) ...[
+                  RegistrationReminderButton(purchase: unit, role: role),
+                  const SizedBox(height: Spacing.x3),
+                ],
                 AppButton(
+                  variant: canRegister || role != null
+                      ? AppButtonVariant.secondary
+                      : AppButtonVariant.primary,
                   label: l10n.unitActionRaiseComplaint,
                   icon: Icons.report_problem_outlined,
                   onPressed: () {
@@ -93,8 +127,8 @@ class UnitDetailScreen extends ConsumerWidget {
   }
 }
 
-final _unitProvider =
-    FutureProvider.family<ProductLookup?, String>((ref, barcode) async {
+final _unitProvider = FutureProvider.autoDispose
+    .family<ProductLookup?, String>((ref, barcode) async {
   final repository = ref.watch(productRegistrationRepositoryProvider);
   final result = await repository.findProductByBarcode(barcode);
   return result.fold(
@@ -142,19 +176,18 @@ class _ProductHeaderCard extends StatelessWidget {
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                    if (unit.modelNumber != null && unit.modelNumber!.isNotEmpty)
+                    if (unit.modelNumber != null &&
+                        unit.modelNumber!.isNotEmpty)
                       Text(
                         'Model: ${unit.modelNumber}',
                         style: context.textTheme.bodySmall?.copyWith(
                           color: AppColors.textSecondary,
                         ),
                       ),
+                    const SizedBox(height: Spacing.x2),
+                    AppBadge(label: unit.category.name.toUpperCase()),
                   ],
                 ),
-              ),
-              AppBadge(
-                label: unit.category.name.toUpperCase(),
-                tone: AppBadgeTone.neutral,
               ),
             ],
           ),
@@ -189,7 +222,6 @@ class _MachineDetailsCard extends StatelessWidget {
           _DetailRow(
             label: l10n.unitLabelSerialNumber,
             value: unit.serialNumber,
-            isMonospace: true,
             trailingIcon: Icons.copy_rounded,
             onTrailingTap: () {
               Clipboard.setData(ClipboardData(text: unit.serialNumber));
@@ -199,7 +231,8 @@ class _MachineDetailsCard extends StatelessWidget {
           const SizedBox(height: Spacing.x3),
           _DetailRow(
             label: l10n.unitLabelManufacturedAt,
-            value: '${unit.manufacturedAt.day}/${unit.manufacturedAt.month}/${unit.manufacturedAt.year}',
+            value:
+                '${unit.manufacturedAt.day}/${unit.manufacturedAt.month}/${unit.manufacturedAt.year}',
           ),
         ],
       ),
@@ -223,8 +256,10 @@ class _WarrantyDetailsCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            spacing: Spacing.x2,
+            runSpacing: Spacing.x2,
+            alignment: WrapAlignment.spaceBetween,
             children: <Widget>[
               Text(
                 l10n.unitSectionWarrantyTitle,
@@ -242,7 +277,7 @@ class _WarrantyDetailsCard extends StatelessWidget {
                       ? AppBadgeTone.danger
                       : AppBadgeTone.success,
                 )
-              else
+              else if (unit.status != 'registered')
                 AppBadge(
                   label: l10n.warrantyStatusUnactivated,
                   tone: AppBadgeTone.warning,
@@ -268,21 +303,24 @@ class _WarrantyDetailsCard extends StatelessWidget {
             const SizedBox(height: Spacing.x3),
             _DetailRow(
               label: l10n.warrantyLabelInstallationDate,
-              value: '${reg.installationDate.day}/${reg.installationDate.month}/${reg.installationDate.year}',
+              value:
+                  '${reg.installationDate.day}/${reg.installationDate.month}/${reg.installationDate.year}',
             ),
             const SizedBox(height: Spacing.x3),
             _DetailRow(
               label: l10n.warrantyLabelEndDate,
-              value: '${reg.warrantyEndDate.day}/${reg.warrantyEndDate.month}/${reg.warrantyEndDate.year}',
+              value:
+                  '${reg.warrantyEndDate.day}/${reg.warrantyEndDate.month}/${reg.warrantyEndDate.year}',
             ),
-            if (reg.invoiceNumber != null && reg.invoiceNumber!.isNotEmpty) ...<Widget>[
+            if (reg.invoiceNumber != null &&
+                reg.invoiceNumber!.isNotEmpty) ...<Widget>[
               const SizedBox(height: Spacing.x3),
               _DetailRow(
                 label: l10n.warrantyLabelInvoiceNumber,
                 value: reg.invoiceNumber!,
               ),
             ],
-          ] else ...<Widget>[
+          ] else if (unit.status != 'registered') ...<Widget>[
             const SizedBox(height: Spacing.x3),
             Text(
               l10n.warrantyUnactivatedHelp,
@@ -301,55 +339,43 @@ class _DetailRow extends StatelessWidget {
   const _DetailRow({
     required this.label,
     required this.value,
-    this.isMonospace = false,
     this.trailingIcon,
     this.onTrailingTap,
   });
 
   final String label;
   final String value;
-  final bool isMonospace;
   final IconData? trailingIcon;
   final VoidCallback? onTrailingTap;
 
   @override
   Widget build(BuildContext context) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: <Widget>[
-        Text(
-          label,
-          style: context.textTheme.bodyMedium?.copyWith(
-            color: AppColors.textSecondary,
-          ),
-        ),
-        Row(
+        Expanded(
+            child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
+            Text(label,
+                style: context.textTheme.bodySmall?.copyWith(
+                  color: AppColors.textSecondary,
+                )),
             Text(
               value,
               style: context.textTheme.bodyMedium?.copyWith(
                 color: AppColors.ink,
                 fontWeight: FontWeight.bold,
-                fontFamily: isMonospace ? 'monospace' : null,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
-            if (trailingIcon != null) ...<Widget>[
-              const SizedBox(width: Spacing.x2),
-              InkWell(
-                onTap: onTrailingTap,
-                borderRadius: AppRadius.pillAll,
-                child: Padding(
-                  padding: const EdgeInsets.all(Spacing.x1),
-                  child: Icon(
-                    trailingIcon,
-                    size: 16,
-                    color: AppColors.primary,
-                  ),
-                ),
-              ),
-            ],
           ],
-        ),
+        )),
+        if (trailingIcon != null)
+          IconButton(
+            tooltip: context.l10n.actionCopy,
+            onPressed: onTrailingTap,
+            icon: Icon(trailingIcon, size: 20, color: AppColors.primary),
+          ),
       ],
     );
   }

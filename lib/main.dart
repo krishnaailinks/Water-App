@@ -15,6 +15,7 @@ import 'core/theme/app_spacing.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/app_logger.dart';
 import 'data/cache/hive_catalogue_cache.dart';
+import 'features/auth/application/session_controller.dart';
 
 /// Application entry point.
 ///
@@ -27,7 +28,8 @@ Future<void> main() async {
 
   if (!Env.isConfigured) {
     AppLog.error('Missing build configuration: ${Env.missingDescription}');
-    runApp(_MissingConfigurationApp('has no value for ${Env.missingDescription}'));
+    runApp(
+        _MissingConfigurationApp('has no value for ${Env.missingDescription}'));
     return;
   }
 
@@ -54,7 +56,10 @@ Future<void> main() async {
   await cache.initialise();
 
   final overrides = <Override>[
-    catalogueCacheProvider.overrideWithValue(cache),
+    catalogueCacheProvider.overrideWith(
+      (ref) =>
+          cache.forSession(ref.watch(sessionControllerProvider).asData?.value),
+    ),
   ];
 
   // Sentry is opt-in per build. A debug build, or a release built without a
@@ -78,9 +83,8 @@ Future<void> main() async {
       // The flavour, not the build mode: a release-mode APK built against the
       // development project is exactly the thing that must not file its crashes
       // under 'production'.
-      ..environment = Env.isProduction && kReleaseMode
-          ? 'production'
-          : 'development'
+      ..environment =
+          Env.isProduction && kReleaseMode ? 'production' : 'development'
       // A catalogue app for one client does not generate the volume that
       // makes sampling worthwhile, and a dropped crash is a crash nobody
       // fixes.
@@ -92,7 +96,9 @@ Future<void> main() async {
       // can find one. Neither is needed to fix a crash, and both are the
       // client's dealers' data.
       ..sendDefaultPii = false;
-  }, appRunner: () => runApp(const ProviderScope(child: MarutiWaterApp())));
+  },
+      appRunner: () => runApp(
+          ProviderScope(overrides: overrides, child: const MarutiWaterApp())));
 }
 
 /// Routes gallery picking through the Android Photo Picker.

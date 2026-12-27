@@ -371,7 +371,11 @@ class _RecentlyAdded extends ConsumerWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            AppFormat.rupees(product.retailPrice),
+                            product.cataloguePrice == null
+                                ? l10n.askForPrice
+                                : AppFormat.rupees(product.cataloguePrice!),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: context.textTheme.titleSmall?.copyWith(
                               color: AppColors.ink,
                             ),

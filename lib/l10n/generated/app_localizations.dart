@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
     delegate,
-    GlobalMaterialLocalizations.delegate,
-    GlobalCupertinoLocalizations.delegate,
-    GlobalWidgetsLocalizations.delegate,
+    ...GlobalMaterialLocalizations.delegates,
   ];
 
   /// A list of this localizations delegate's supported locales.
@@ -1187,13 +1184,13 @@ abstract class AppLocalizations {
   /// Price field label.
   ///
   /// In en, this message translates to:
-  /// **'Wholesale price'**
+  /// **'Wholesaler price'**
   String get fieldWholesaleLabel;
 
   /// Price field label.
   ///
   /// In en, this message translates to:
-  /// **'Retail price'**
+  /// **'Retailer price'**
   String get fieldRetailLabel;
 
   /// Sub-heading above the key and value rows.
@@ -1973,19 +1970,19 @@ abstract class AppLocalizations {
   /// Confirmation title.
   ///
   /// In en, this message translates to:
-  /// **'Send a reset link?'**
+  /// **'Send a password reset code?'**
   String get dealerResetPasswordTitle;
 
   /// Confirmation body.
   ///
   /// In en, this message translates to:
-  /// **'{firm} will get an email with a link to set a new password. You will not see the password.'**
+  /// **'{firm} will receive an email code. Ask them to choose Forgot password and then I already have a code.'**
   String dealerResetPasswordBody(String firm);
 
   /// Snackbar after sending a reset email.
   ///
   /// In en, this message translates to:
-  /// **'Reset link sent'**
+  /// **'Password reset email requested'**
   String get dealerResetPasswordSent;
 
   /// App bar title.
@@ -2195,7 +2192,7 @@ abstract class AppLocalizations {
   /// Subtitle warning about the owner export.
   ///
   /// In en, this message translates to:
-  /// **'Both price columns. Do not share with dealers.'**
+  /// **'Includes private dealer prices. Keep this copy for the owner.'**
   String get moreExportCatalogueHelp;
 
   /// Row that exports the dealer list.
@@ -3277,6 +3274,612 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Multiple QR codes found. Please select an image containing one QR code.'**
   String get scanMultipleQrFound;
+
+  /// No description provided for @customerPrice.
+  ///
+  /// In en, this message translates to:
+  /// **'Customer price'**
+  String get customerPrice;
+
+  /// No description provided for @customerPriceHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Shown in the catalogue, shared messages and quotations. Leave blank to use MRP.'**
+  String get customerPriceHelp;
+
+  /// No description provided for @customerPriceMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a customer price or MRP.'**
+  String get customerPriceMissing;
+
+  /// No description provided for @customerPriceAboveMrp.
+  ///
+  /// In en, this message translates to:
+  /// **'Customer price cannot exceed MRP.'**
+  String get customerPriceAboveMrp;
+
+  /// No description provided for @askForPrice.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask for price'**
+  String get askForPrice;
+
+  /// No description provided for @dealerMyPrices.
+  ///
+  /// In en, this message translates to:
+  /// **'My prices'**
+  String get dealerMyPrices;
+
+  /// No description provided for @privateWholesalePrices.
+  ///
+  /// In en, this message translates to:
+  /// **'Private wholesale prices'**
+  String get privateWholesalePrices;
+
+  /// No description provided for @privatePricesHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Only you can see your rates here. Show the catalogue to customers.'**
+  String get privatePricesHint;
+
+  /// No description provided for @privatePricesUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in with an approved wholesaler account to see your prices.'**
+  String get privatePricesUnavailable;
+
+  /// No description provided for @privatePricesLoadError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load your prices. Check your connection and try again.'**
+  String get privatePricesLoadError;
+
+  /// No description provided for @remindersTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Replacement reminders'**
+  String get remindersTitle;
+
+  /// No description provided for @remindersSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Schedule WhatsApp messages for filters, nozzles and other parts.'**
+  String get remindersSubtitle;
+
+  /// No description provided for @reminderNew.
+  ///
+  /// In en, this message translates to:
+  /// **'Add reminder'**
+  String get reminderNew;
+
+  /// No description provided for @reminderEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit reminder'**
+  String get reminderEdit;
+
+  /// No description provided for @reminderSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Schedule reminder'**
+  String get reminderSave;
+
+  /// No description provided for @reminderSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Reminder scheduled'**
+  String get reminderSaved;
+
+  /// No description provided for @reminderCancelTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel this reminder?'**
+  String get reminderCancelTitle;
+
+  /// No description provided for @reminderKeep.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep it'**
+  String get reminderKeep;
+
+  /// No description provided for @reminderCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get reminderCancelled;
+
+  /// No description provided for @reminderPart.
+  ///
+  /// In en, this message translates to:
+  /// **'Part to replace'**
+  String get reminderPart;
+
+  /// No description provided for @reminderFilter.
+  ///
+  /// In en, this message translates to:
+  /// **'Filter'**
+  String get reminderFilter;
+
+  /// No description provided for @reminderFilterTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Filter change'**
+  String get reminderFilterTitle;
+
+  /// No description provided for @reminderFilterAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Set filter reminder'**
+  String get reminderFilterAction;
+
+  /// No description provided for @reminderFilterPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Would the customer like a WhatsApp reminder to change the filter?'**
+  String get reminderFilterPrompt;
+
+  /// No description provided for @reminderAfterInstallation.
+  ///
+  /// In en, this message translates to:
+  /// **'After installation, at 10 am IST'**
+  String get reminderAfterInstallation;
+
+  /// No description provided for @reminderFromToday.
+  ///
+  /// In en, this message translates to:
+  /// **'From today, at 10 am IST'**
+  String get reminderFromToday;
+
+  /// No description provided for @reminderTwoYears.
+  ///
+  /// In en, this message translates to:
+  /// **'2 years'**
+  String get reminderTwoYears;
+
+  /// No description provided for @reminderPreset.
+  ///
+  /// In en, this message translates to:
+  /// **'{months, plural, =1{1 month} other{{months} months}}'**
+  String reminderPreset(int months);
+
+  /// No description provided for @reminderAutomation.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic delivery requires WhatsApp to be enabled on the server.'**
+  String get reminderAutomation;
+
+  /// No description provided for @reminderFilterDuplicate.
+  ///
+  /// In en, this message translates to:
+  /// **'A filter reminder is already scheduled. Contact the admin to change or cancel it.'**
+  String get reminderFilterDuplicate;
+
+  /// No description provided for @reminderFilterUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not confirm the reminder. Check with the admin before trying again.'**
+  String get reminderFilterUnavailable;
+
+  /// No description provided for @reminderFilterDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'You can only set a filter reminder for your own registrations with an approved wholesaler account.'**
+  String get reminderFilterDenied;
+
+  /// No description provided for @reminderNozzle.
+  ///
+  /// In en, this message translates to:
+  /// **'Nozzle'**
+  String get reminderNozzle;
+
+  /// No description provided for @reminderMobile.
+  ///
+  /// In en, this message translates to:
+  /// **'WhatsApp mobile number'**
+  String get reminderMobile;
+
+  /// No description provided for @reminderPhoneError.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid Indian mobile number with 10 digits.'**
+  String get reminderPhoneError;
+
+  /// No description provided for @reminderSchedule.
+  ///
+  /// In en, this message translates to:
+  /// **'Send once on WhatsApp'**
+  String get reminderSchedule;
+
+  /// No description provided for @reminderDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Select a date'**
+  String get reminderDate;
+
+  /// No description provided for @reminderTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Select a time'**
+  String get reminderTime;
+
+  /// No description provided for @reminderTimeZone.
+  ///
+  /// In en, this message translates to:
+  /// **'India time (IST) · UTC+05:30'**
+  String get reminderTimeZone;
+
+  /// No description provided for @reminderFuture.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a future date and time in India.'**
+  String get reminderFuture;
+
+  /// No description provided for @reminderConsent.
+  ///
+  /// In en, this message translates to:
+  /// **'The customer agreed to receive this replacement reminder on WhatsApp at this number.'**
+  String get reminderConsent;
+
+  /// No description provided for @reminderConsentError.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm the customer’s permission before scheduling.'**
+  String get reminderConsentError;
+
+  /// No description provided for @reminderSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search customer, phone, product or part'**
+  String get reminderSearch;
+
+  /// No description provided for @reminderEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No reminders yet'**
+  String get reminderEmpty;
+
+  /// No description provided for @reminderEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a reminder here or start from a product registration to use the customer’s details.'**
+  String get reminderEmptyHint;
+
+  /// No description provided for @reminderNoMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching reminders'**
+  String get reminderNoMatch;
+
+  /// No description provided for @reminderNoMatchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Change the search or status filter.'**
+  String get reminderNoMatchHint;
+
+  /// No description provided for @reminderActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Upcoming'**
+  String get reminderActive;
+
+  /// No description provided for @reminderHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'History'**
+  String get reminderHistory;
+
+  /// No description provided for @reminderAttention.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs attention'**
+  String get reminderAttention;
+
+  /// No description provided for @reminderPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduled'**
+  String get reminderPending;
+
+  /// No description provided for @reminderLate.
+  ///
+  /// In en, this message translates to:
+  /// **'Overdue'**
+  String get reminderLate;
+
+  /// No description provided for @reminderSending.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending'**
+  String get reminderSending;
+
+  /// No description provided for @reminderSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Accepted by WhatsApp'**
+  String get reminderSent;
+
+  /// No description provided for @reminderFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Send failed'**
+  String get reminderFailed;
+
+  /// No description provided for @reminderUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Status unknown'**
+  String get reminderUnknown;
+
+  /// No description provided for @reminderCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the WhatsApp send status before scheduling another message.'**
+  String get reminderCheck;
+
+  /// No description provided for @reminderDuplicate.
+  ///
+  /// In en, this message translates to:
+  /// **'This reminder is already scheduled. Check the list before adding another.'**
+  String get reminderDuplicate;
+
+  /// No description provided for @reminderChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'This reminder changed or is no longer pending. Refresh the list.'**
+  String get reminderChanged;
+
+  /// No description provided for @reminderMissingRegistration.
+  ///
+  /// In en, this message translates to:
+  /// **'The registration or customer details have changed. Refresh the registrations and try again.'**
+  String get reminderMissingRegistration;
+
+  /// No description provided for @reminderNotEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'The reminder service is not set up yet. Contact the administrator.'**
+  String get reminderNotEnabled;
+
+  /// No description provided for @reminderInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the customer details, part name, consent and scheduled time.'**
+  String get reminderInvalid;
+
+  /// No description provided for @reminderOwnerOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Only an approved owner can manage reminders.'**
+  String get reminderOwnerOnly;
+
+  /// No description provided for @reminderSaveError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not confirm the change. Refresh the list before trying again.'**
+  String get reminderSaveError;
+
+  /// No description provided for @reminderTextError.
+  ///
+  /// In en, this message translates to:
+  /// **'Use one line with up to 100 characters.'**
+  String get reminderTextError;
+
+  /// No description provided for @reminderCancelAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel all pending reminders for this number'**
+  String get reminderCancelAll;
+
+  /// No description provided for @reminderCancelAllConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel all'**
+  String get reminderCancelAllConfirm;
+
+  /// No description provided for @reminderCancelOne.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel one'**
+  String get reminderCancelOne;
+
+  /// No description provided for @reminderCancelDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Reminders cancelled'**
+  String get reminderCancelDone;
+
+  /// No description provided for @reminderCancelOneDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Reminder cancelled'**
+  String get reminderCancelOneDone;
+
+  /// No description provided for @formChooseCategory.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a product category.'**
+  String get formChooseCategory;
+
+  /// No description provided for @formCheckPrices.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the customer price or MRP and both dealer prices.'**
+  String get formCheckPrices;
+
+  /// No description provided for @formCheckStock.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid stock quantity of zero or more.'**
+  String get formCheckStock;
+
+  /// No description provided for @formPhotosRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Product saved. The photos could not be updated. Tap Save to retry.'**
+  String get formPhotosRetry;
+
+  /// No description provided for @formDuplicateCode.
+  ///
+  /// In en, this message translates to:
+  /// **'This product code is already in use. Choose another or leave it blank for a new product.'**
+  String get formDuplicateCode;
+
+  /// No description provided for @formCodeLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'This code is already on printed labels. Keep the original code.'**
+  String get formCodeLocked;
+
+  /// No description provided for @formAutomaticCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional · Auto if blank'**
+  String get formAutomaticCode;
+
+  /// No description provided for @photosReplace.
+  ///
+  /// In en, this message translates to:
+  /// **'Replace photo'**
+  String get photosReplace;
+
+  /// No description provided for @photosReplaceFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Photo upload failed. Your previous photo is still saved.'**
+  String get photosReplaceFailed;
+
+  /// No description provided for @forgotPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Forgot password?'**
+  String get forgotPassword;
+
+  /// No description provided for @resetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset password'**
+  String get resetTitle;
+
+  /// No description provided for @recoveryEmailHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the email you use to sign in.'**
+  String get recoveryEmailHelp;
+
+  /// No description provided for @sendCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Email a code'**
+  String get sendCode;
+
+  /// No description provided for @alreadyHaveCode.
+  ///
+  /// In en, this message translates to:
+  /// **'I already have a code'**
+  String get alreadyHaveCode;
+
+  /// No description provided for @resendCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Send another code'**
+  String get resendCode;
+
+  /// No description provided for @codeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Verification code'**
+  String get codeLabel;
+
+  /// No description provided for @resetSent.
+  ///
+  /// In en, this message translates to:
+  /// **'If this email has an account, check its inbox and spam folder for the code.'**
+  String get resetSent;
+
+  /// No description provided for @resetReverify.
+  ///
+  /// In en, this message translates to:
+  /// **'Check your email for a code to confirm this password change.'**
+  String get resetReverify;
+
+  /// No description provided for @badCode.
+  ///
+  /// In en, this message translates to:
+  /// **'The code is invalid or expired. Check it or request a new one.'**
+  String get badCode;
+
+  /// No description provided for @resetComplete.
+  ///
+  /// In en, this message translates to:
+  /// **'Password updated. Sign in with the new password.'**
+  String get resetComplete;
+
+  /// No description provided for @passwordReuse.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a different password from your current one.'**
+  String get passwordReuse;
+
+  /// No description provided for @passwordPolicy.
+  ///
+  /// In en, this message translates to:
+  /// **'Use a stronger password with letters, numbers and symbols.'**
+  String get passwordPolicy;
+
+  /// No description provided for @passwordLoginAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Please sign in again or use Forgot password.'**
+  String get passwordLoginAgain;
+
+  /// No description provided for @reminderRegistrationDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'This also removes all reminders linked to this registration.'**
+  String get reminderRegistrationDeleted;
+
+  /// No description provided for @reminderRegistrationChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Changing the customer’s name or mobile number cancels pending reminders for this registration. Confirm consent again to set new reminders.'**
+  String get reminderRegistrationChanged;
+
+  /// No description provided for @reminderContactHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'To change the name or number, edit the registration first.'**
+  String get reminderContactHelp;
+
+  /// No description provided for @registerPurchase.
+  ///
+  /// In en, this message translates to:
+  /// **'Register purchase'**
+  String get registerPurchase;
+
+  /// No description provided for @purchaseSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Purchase registered'**
+  String get purchaseSaved;
+
+  /// No description provided for @purchaseReminderPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Schedule a WhatsApp reminder to replace a filter, nozzle or another part?'**
+  String get purchaseReminderPrompt;
+
+  /// No description provided for @registrationListTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Product registrations'**
+  String get registrationListTitle;
+
+  /// No description provided for @registrationListHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage warranties and replacement reminders'**
+  String get registrationListHint;
 }
 
 class _AppLocalizationsDelegate

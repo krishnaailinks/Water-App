@@ -14,7 +14,7 @@ import '../../application/product_detail_controller.dart';
 
 /// One product row in the owner catalogue.
 ///
-/// Both prices are shown side by side and explicitly labelled. This is the
+/// Trade prices are shown side by side and explicitly labelled. This is the
 /// owner's screen: showing them together is the point, and it is safe precisely
 /// because row level security means no dealer can ever load this data.
 class ProductCard extends ConsumerWidget {
@@ -100,6 +100,11 @@ class ProductCard extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(height: Spacing.x3),
+                    if (product.cataloguePrice case final amount?)
+                      _PriceColumn(label: l10n.customerPrice, value: amount)
+                    else
+                      Text('${l10n.customerPrice} · ${l10n.askForPrice}'),
+                    const SizedBox(height: Spacing.x2),
                     Row(
                       children: <Widget>[
                         Expanded(

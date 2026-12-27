@@ -19,7 +19,7 @@ abstract interface class ProductRepository {
   Future<Result<Product>> create(ProductDraft draft);
 
   /// Updates an existing product and returns the stored row.
-  Future<Result<Product>> update(ProductDraft draft);
+  Future<Result<Product>> update(ProductDraft draft, {int? expectedStock});
 
   /// Removes a product. Images cascade in the database and are deleted from
   /// storage by the caller.
@@ -51,6 +51,9 @@ abstract interface class ProductRepository {
     String productId,
     Map<String, dynamic> trackerJson,
   );
+
+  /// Reserve missing serials, returning actual stored labels for reprints.
+  Future<Result<List<String>>> ensureLabelRange(String productId, int first, int count);
 
   /// Atomically allocates [count] new sequential QR labels in `product_qr_labels`.
   Future<Result<List<String>>> allocateQrLabels(String productId, int count);

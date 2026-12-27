@@ -1,9 +1,9 @@
 -- =============================================================================
 -- MARUTI WATER SOLUTION — MASTER SCHEMA
 -- =============================================================================
--- Single consolidated script equivalent to running all migrations 0001–0027
--- in order.  Every object is created with IF NOT EXISTS / OR REPLACE so this
--- script is idempotent: running it twice on the same database is safe.
+-- Consolidated schema for fresh projects through 0035. For upgrades, run migrations
+-- in order after verifying a full backup and rehearsing on an isolated restore.
+-- Do not use this fresh-install script to upgrade an existing database.
 --
 -- HOW TO USE
 -- ----------
@@ -11,13 +11,12 @@
 -- in one shot. It replaces the need to run individual migration files.
 --
 -- After running on a FRESH database you must also bootstrap the owner account.
--- Earlier revisions of this comment told you to call promote_owner(), which
--- does not exist anywhere in this repository. Sign up through the app, then:
+-- Public signup creates dealers only. The account script rejects owner and
+-- admin requests. Verify the account UUID before promoting it with trusted SQL.
 --
---   update public.profiles p
+--   update public.profiles
 --      set role = 'owner', status = 'approved', approved_at = now()
---     from auth.users u
---    where u.id = p.id and u.email = '<your-email>';
+--    where id = '<verified-user-uuid>';
 --
 -- SECTIONS
 -- --------
@@ -571,31 +570,31 @@ declare
   v_city     text;
   v_state    text;
 begin
-  v_role := case lower(coalesce(v_metadata ->> 'role', ''))
-              when 'owner' then 'owner'::public.user_role
+  -- Signup metadata is user-controlled. Owner provisioning requires trusted SQL.
+  v_role := case lower(trim(v_metadata ->> 'role'))
               when 'wholesaler' then 'wholesaler'::public.user_role
               else 'retailer'::public.user_role
             end;
-
-  v_status := case
-                when v_role = 'owner'      then 'approved'::public.account_status
-                when v_role = 'retailer'   then 'approved'::public.account_status
-                when v_role = 'wholesaler' then 'pending'::public.account_status
-                else 'pending'::public.account_status
+  v_status := case v_role
+                when 'wholesaler' then 'pending'::public.account_status
+                else 'approved'::public.account_status
               end;
 
-  v_name  := coalesce(nullif(trim(v_metadata ->> 'full_name'), ''), 'New User');
-  v_firm  := coalesce(nullif(trim(v_metadata ->> 'firm_name'), ''), v_name);
-  v_phone := coalesce(nullif(trim(v_metadata ->> 'phone'),     ''), '');
-  v_city  := coalesce(nullif(trim(v_metadata ->> 'city'),      ''), 'Ahmedabad');
-  v_state := coalesce(nullif(trim(v_metadata ->> 'state'),     ''), 'Gujarat');
+  v_name  := coalesce(nullif(trim(v_metadata ->> 'full_name'), ''), nullif(split_part(new.email, '@', 1), ''), 'User');
+  v_firm  := coalesce(nullif(trim(v_metadata ->> 'firm_name'), ''), 'Business');
+  v_phone := coalesce(trim(v_metadata ->> 'phone'), '');
+  v_city  := coalesce(trim(v_metadata ->> 'city'), '');
+  v_state := coalesce(nullif(trim(v_metadata ->> 'state'), ''), 'Gujarat');
 
   insert into public.profiles (
     id, role, status, full_name, firm_name, phone, city, state,
-    approved_at
+    gst_number, address, created_at, approved_at
   )
   values (
     new.id, v_role, v_status, v_name, v_firm, v_phone, v_city, v_state,
+    nullif(trim(v_metadata ->> 'gst_number'), ''),
+    nullif(trim(v_metadata ->> 'address'), ''),
+    coalesce(new.created_at, now()),
     case when v_status = 'approved' then now() else null end
   )
   on conflict (id) do nothing;
@@ -633,44 +632,6 @@ create trigger business_settings_touch
 -- §9  CATALOG VIEWS
 -- =============================================================================
 
-drop view if exists public.catalog_images_view cascade;
-drop view if exists public.catalog_view cascade;
-
-create or replace view public.catalog_view as
-select
-  p.id,
-  p.product_code,
-  p.name,
-  p.model_number,
-  p.category,
-  p.description,
-  p.capacity,
-  p.specifications,
-  p.mrp,
-  case
-    when public.is_owner() then p.wholesale_price
-    when public.auth_role() = 'wholesaler' then p.wholesale_price
-    else p.retail_price
-  end as price,
-  p.wholesale_price,
-  p.retail_price,
-  p.warranty_months,
-  p.in_stock,
-  p.is_active,
-  p.stock_quantity,
-  p.created_at,
-  p.updated_at,
-  (
-    select pi.storage_path
-    from public.product_images pi
-    where pi.product_id = p.id
-    order by pi.is_primary desc, pi.sort_order asc
-    limit 1
-  ) as primary_image_path
-from public.products p
-where p.is_active = true
-  and (auth.uid() is null or public.is_approved());
-
 create or replace view public.catalog_images_view as
 select
   pi.id,
@@ -683,6 +644,49 @@ join public.products p on p.id = pi.product_id
 where p.is_active = true
   and (auth.uid() is null or public.is_approved());
 
+alter table public.products add column if not exists customer_price numeric(10,2)
+  check (customer_price is null or customer_price > 0);
+
+-- Keep server writes consistent with the owner form, even during an upgrade.
+do $price_limit$
+begin
+  if not exists (select from pg_constraint where conrelid = 'public.products'::regclass
+                 and conname = 'products_customer_price_limit') then
+    alter table public.products add constraint products_customer_price_limit
+      check (customer_price is null or
+        (customer_price > 0 and customer_price < 'NaN'::numeric
+          and (mrp is null or (mrp > 0 and customer_price <= mrp))));
+  end if;
+end;
+$price_limit$;
+
+-- Keep existing clients' column order. Both old trade columns are deliberately
+-- blank. Only the owner can query the products table, including via Realtime.
+create or replace view public.catalog_view with (security_barrier=true) as
+select p.id, p.product_code, p.name, p.model_number, p.category, p.description,
+       p.capacity, p.specifications, p.mrp,
+       coalesce(p.customer_price, case when p.mrp > 0 then p.mrp end)::numeric(10,2) as price,
+       null::numeric(10,2) as wholesale_price, null::numeric(10,2) as retail_price,
+       p.warranty_months, p.in_stock, p.is_active, p.stock_quantity, p.created_at, p.updated_at,
+       (select pi.storage_path from public.product_images pi where pi.product_id = p.id
+        order by pi.is_primary desc, pi.sort_order, pi.id limit 1) as primary_image_path,
+       coalesce(p.customer_price, case when p.mrp > 0 then p.mrp end)::numeric(10,2) as customer_price
+from public.products p
+where p.is_active and (auth.uid() is null or public.is_approved());
+
+create or replace view public.dealer_prices_view with (security_barrier=true) as
+select p.product_code, p.name, p.model_number,
+       case public.auth_role() when 'wholesaler' then p.wholesale_price end as price,
+       (select pi.storage_path from public.product_images pi where pi.product_id = p.id
+        order by pi.is_primary desc, pi.sort_order, pi.id limit 1) as primary_image_path
+from public.products p
+where p.is_active and auth.uid() is not null and public.is_approved()
+  and public.auth_role() = 'wholesaler';
+
+revoke all on public.catalog_view, public.catalog_images_view, public.dealer_prices_view
+  from public, anon, authenticated;
+grant select on public.catalog_view, public.catalog_images_view to anon, authenticated;
+grant select on public.dealer_prices_view to authenticated;
 
 -- =============================================================================
 -- §10  AUDIT LOG WRITER
@@ -750,12 +754,14 @@ drop policy if exists products_owner_insert on public.products;
 drop policy if exists products_owner_update on public.products;
 drop policy if exists products_owner_delete on public.products;
 
-create policy products_select on public.products
-  for select to authenticated, anon
-  using (
-    public.is_owner()
-    or (is_active = true and (auth.uid() is null or public.is_approved()))
-  );
+drop policy if exists products_select on public.products;
+create policy products_select on public.products for select to authenticated using (public.is_owner());
+-- Also enforce the owner check when upgrading databases with additional old permissive policies.
+drop policy if exists products_owner_read_only on public.products;
+create policy products_owner_read_only on public.products as restrictive for select
+  to anon, authenticated using (public.is_owner());
+revoke all on public.products from public, anon, authenticated;
+grant select, insert, update, delete on public.products to authenticated;
 
 create policy products_owner_insert on public.products
   for insert to authenticated with check (public.is_owner());
@@ -932,20 +938,21 @@ drop policy if exists unit_registrations_update on public.unit_registrations;
 drop policy if exists unit_registrations_delete on public.unit_registrations;
 
 create policy unit_registrations_select on public.unit_registrations
-  for select using (
-    public.is_owner()
-    or registered_by = auth.uid()
-  );
+  for select to authenticated
+  using (public.is_owner() or (public.is_approved() and registered_by = auth.uid()));
 
 create policy unit_registrations_insert on public.unit_registrations
-  for insert with check (public.is_approved());
+  for insert to authenticated
+  with check (public.is_owner() or (public.is_approved() and registered_by = auth.uid()));
 
 create policy unit_registrations_update on public.unit_registrations
-  for update using (public.is_owner() or registered_by = auth.uid())
-  with check (public.is_owner() or registered_by = auth.uid());
+  for update to authenticated
+  using (public.is_owner() or (public.is_approved() and registered_by = auth.uid()))
+  with check (public.is_owner() or (public.is_approved() and registered_by = auth.uid()));
 
 create policy unit_registrations_delete on public.unit_registrations
-  for delete using (public.is_owner() or registered_by = auth.uid());
+  for delete to authenticated
+  using (public.is_owner() or (public.is_approved() and registered_by = auth.uid()));
 
 -- ── unit_services ──
 drop policy if exists unit_services_select on public.unit_services;
@@ -1248,14 +1255,15 @@ begin
       case when s.scanned_at is not null then 'scan' else 'signup' end as activity_type
     from public.profiles p
     left join public.scan_events s on s.scanned_by = p.id
+    where p.role <> 'owner'
     order by p.id, s.scanned_at desc nulls last
   )
-  select * from latest order by last_activity desc limit p_limit;
+  select l.* from latest l order by l.last_activity desc limit p_limit;
 end; $fn$;
 
 drop function if exists public.dealer_counts();
 create or replace function public.dealer_counts()
-returns table (wholesaler_count bigint, retailer_count bigint, pending_count bigint)
+returns table (wholesaler_count bigint, retailer_count bigint, pending_count bigint, suspended_count bigint)
 language plpgsql security definer
 set search_path = public, pg_temp
 as $fn$
@@ -1267,7 +1275,8 @@ begin
   select
     count(*) filter (where role = 'wholesaler' and status = 'approved') as wholesaler_count,
     count(*) filter (where role = 'retailer'   and status = 'approved') as retailer_count,
-    count(*) filter (where status = 'pending')                         as pending_count
+    count(*) filter (where status = 'pending') as pending_count,
+    count(*) filter (where status = 'suspended' and role <> 'owner') as suspended_count
   from public.profiles;
 end; $fn$;
 
@@ -1330,23 +1339,21 @@ language plpgsql volatile security definer
 set search_path = public, pg_temp
 as $$
 declare
-  v_prod record;
+  v_prefix text;
   v_start_seq int;
-  v_code text;
-  v_new_labels jsonb := '[]'::jsonb;
-  v_pad_len int := 3;
-  v_sep text := '-';
-  v_seq int;
+  v_labels jsonb;
 begin
-  if p_count <= 0 then
+  if not public.is_owner() then
+    raise exception 'Owner required' using errcode = '42501';
+  end if;
+  if coalesce(p_count, 0) <= 0 then
     return '[]'::jsonb;
   end if;
 
-  select id, product_code into v_prod
-  from public.products
-  where id = p_product_id;
-
-  if v_prod.id is null then
+  -- Serialize allocations per product before reading the latest sequence.
+  select product_code into v_prefix
+  from public.products where id = p_product_id for update;
+  if not found then
     raise exception 'Product not found' using errcode = 'P0002';
   end if;
 
@@ -1354,16 +1361,16 @@ begin
   from public.product_qr_labels
   where product_id = p_product_id;
 
-  for i in 1..p_count loop
-    v_seq := v_start_seq + i;
-    v_code := v_prod.product_code || v_sep || lpad(v_seq::text, v_pad_len, '0');
+  -- lpad truncates longer input. Keep at least three digits, including 1000+.
+  with inserted as (
     insert into public.product_qr_labels (product_id, qr_code, sequence_number)
-    values (p_product_id, v_code, v_seq)
-    on conflict (product_id, sequence_number) do nothing;
-    v_new_labels := v_new_labels || to_jsonb(v_code);
-  end loop;
+    select p_product_id, v_prefix || '-' || lpad(n::text, greatest(3, length(n::text)), '0'), n
+    from generate_series(v_start_seq + 1, v_start_seq + p_count) as batch(n)
+    returning qr_code, sequence_number
+  )
+  select jsonb_agg(qr_code order by sequence_number) into v_labels from inserted;
 
-  return v_new_labels;
+  return v_labels;
 end;
 $$;
 
@@ -1377,6 +1384,10 @@ as $$
 declare
   v_labels jsonb;
 begin
+  if not public.is_owner() then
+    raise exception 'Owner required' using errcode = '42501';
+  end if;
+
   select jsonb_agg(qr_code order by sequence_number asc) into v_labels
   from public.product_qr_labels
   where product_id = p_product_id;
@@ -1399,7 +1410,8 @@ declare
 begin
   v_clean_serial := upper(trim(p_barcode));
 
-  if v_clean_serial is null or v_clean_serial = '' then
+  if v_clean_serial is null or v_clean_serial = ''
+     or (auth.uid() is not null and not public.is_approved()) then
     return null;
   end if;
 
@@ -1409,6 +1421,7 @@ begin
   from public.product_qr_labels q
   join public.products p on p.id = q.product_id
   where upper(q.qr_code) = v_clean_serial
+    and (p.is_active or public.is_owner())
   limit 1;
 
   -- 2. If not found in product_qr_labels, check products table exact matches
@@ -1416,9 +1429,10 @@ begin
     select p.id, p.name, p.product_code, p.model_number, p.category, p.warranty_months, p.description, p.stock_quantity
     into v_prod
     from public.products p
-    where upper(p.product_code) = v_clean_serial
-      or upper(p.model_number) = v_clean_serial
-      or p.id::text = lower(trim(p_barcode))
+    where (upper(p.product_code) = v_clean_serial
+        or upper(p.model_number) = v_clean_serial
+        or p.id::text = lower(trim(p_barcode)))
+      and (p.is_active or public.is_owner())
     limit 1;
   end if;
 
@@ -1426,7 +1440,8 @@ begin
     select r.* into v_reg
     from public.unit_registrations r
     where upper(trim(r.unit_id::text)) = v_clean_serial
-    order by r.created_at desc
+      and (r.product_id is null or r.product_id = v_prod.id)
+    order by r.created_at desc, r.id desc
     limit 1;
 
     return jsonb_build_object(
@@ -1442,7 +1457,10 @@ begin
       'description',            v_prod.description,
       'stock_quantity',         coalesce(v_prod.stock_quantity, 0),
       'default_warranty_months', coalesce(v_prod.warranty_months, 12),
-      'registration', case when v_reg.id is not null then jsonb_build_object(
+      -- Keep registered status visible so a redacted unit cannot look available.
+      'registration', case when v_reg.id is not null and
+        (public.is_owner() or (public.is_approved() and v_reg.registered_by = auth.uid()))
+      then jsonb_build_object(
         'id',                 v_reg.id,
         'registered_by',      v_reg.registered_by,
         'customer_name',      v_reg.customer_name,
@@ -1466,112 +1484,7 @@ begin
 end;
 $$;
 
--- ── record_product_scan_dispatch ──
-drop function if exists public.record_product_scan_dispatch(text, text);
-create or replace function public.record_product_scan_dispatch(
-  p_product_identifier text,
-  p_source text default 'camera'
-)
-returns jsonb
-language plpgsql volatile security definer
-set search_path = public, pg_temp
-as $$
-declare
-  v_user_id     uuid;
-  v_user_role   public.user_role;
-  v_product     record;
-  v_new_stock   int;
-  v_scan_id     uuid;
-  v_clean_ident text;
-begin
-  v_user_id := auth.uid();
-  if v_user_id is null then
-    raise exception 'Authentication required to perform scan/dispatch'
-      using errcode = '42501';
-  end if;
-
-  select role into v_user_role
-  from public.profiles
-  where id = v_user_id;
-
-  if v_user_role is null or not public.is_approved() then
-    raise exception 'User is not approved to perform scan/dispatch'
-      using errcode = '42501';
-  end if;
-
-  v_clean_ident := trim(p_product_identifier);
-  if v_clean_ident is null or v_clean_ident = '' then
-    raise exception 'Product identifier cannot be empty'
-      using errcode = '22023';
-  end if;
-
-  if p_source is null or p_source not in ('camera', 'manual') then
-    p_source := 'camera';
-  end if;
-
-  select p.id, p.product_code, p.name, p.stock_quantity
-  into v_product
-  from public.product_qr_labels q
-  join public.products p on p.id = q.product_id
-  where upper(q.qr_code) = upper(v_clean_ident)
-  limit 1
-  for update of p;
-
-  if v_product.id is null then
-    select p.id, p.product_code, p.name, p.stock_quantity
-    into v_product
-    from public.products p
-    where p.id::text = lower(v_clean_ident)
-       or upper(p.product_code) = upper(v_clean_ident)
-       or upper(p.model_number) = upper(v_clean_ident)
-    limit 1
-    for update;
-  end if;
-
-  if v_product.id is null then
-    raise exception 'Product not found for identifier %', p_product_identifier
-      using errcode = 'P0002';
-  end if;
-
-  if coalesce(v_product.stock_quantity, 0) <= 0 then
-    raise exception 'Stock depleted for product % (Current stock: 0)', v_product.name
-      using errcode = 'P0001';
-  end if;
-
-  v_new_stock := v_product.stock_quantity - 1;
-
-  update public.products
-  set stock_quantity = v_new_stock,
-      in_stock = (v_new_stock > 0),
-      updated_at = now()
-  where id = v_product.id;
-
-  insert into public.scan_events (
-    product_id,
-    scanned_by,
-    scanned_role,
-    source,
-    scanned_at
-  ) values (
-    v_product.id,
-    v_user_id,
-    v_user_role,
-    p_source,
-    now()
-  )
-  returning id into v_scan_id;
-
-  return jsonb_build_object(
-    'success',        true,
-    'scan_id',        v_scan_id,
-    'product_id',     v_product.id,
-    'product_code',   v_product.product_code,
-    'product_name',   v_product.name,
-    'previous_stock', v_product.stock_quantity,
-    'new_stock',      v_new_stock
-  );
-end;
-$$;
+-- ── record_product_scan_dispatch is installed below with stock controls.
 
 -- ── get_warranty_claim_details ──
 drop function if exists public.get_warranty_claim_details(uuid);
@@ -1587,7 +1500,9 @@ declare
   v_reg   record;
   v_res   jsonb;
 begin
-  select c.* into v_claim from public.warranty_claims c where c.id = p_claim_id;
+  select c.* into v_claim from public.warranty_claims c
+  where c.id = p_claim_id
+    and (public.is_owner() or (public.is_approved() and c.user_id = auth.uid()));
   if not found then return null; end if;
 
   select p.id, p.name, p.model_number, p.product_code, p.category, p.description
@@ -1597,16 +1512,20 @@ begin
      or upper(p.model_number) = upper(v_claim.unit_id)
      or p.id::text = v_claim.unit_id
      or (length(p.product_code) >= 3 and upper(v_claim.unit_id) like (upper(p.product_code) || '-%'))
-     or (p.specifications->'_label_tracker'->>'prefix' is not null 
+     or (p.specifications->'_label_tracker'->>'prefix' is not null
          and upper(v_claim.unit_id) like (upper(p.specifications->'_label_tracker'->>'prefix') || '%'))
-  order by length(p.product_code) desc
+  order by (p.id = v_claim.product_id) desc nulls last, length(p.product_code) desc, p.id
   limit 1;
 
   select pr.full_name, pr.phone, pr.firm_name, pr.role
   into v_user from public.profiles pr where pr.id = v_claim.user_id;
 
   select r.* into v_reg from public.unit_registrations r
-  where r.product_id = v_prod.id or r.unit_id = v_claim.unit_id;
+  where upper(trim(r.unit_id)) = upper(trim(v_claim.unit_id))
+    and (r.product_id is null or v_claim.product_id is null or r.product_id = v_claim.product_id)
+    and (public.is_owner() or (public.is_approved() and r.registered_by = auth.uid()))
+  order by r.created_at desc, r.id desc
+  limit 1;
 
   v_res := jsonb_build_object(
     'id',             v_claim.id,
@@ -1624,7 +1543,7 @@ begin
     'user_phone',     v_user.phone,
     'user_role',      v_user.role,
     'unit_id',        v_claim.unit_id,
-    'serial_number',  coalesce(v_prod.product_code, v_claim.unit_id),
+    'serial_number',  v_claim.unit_id,
     'product_id',     v_prod.id,
     'product_name',   v_prod.name,
     'model_number',   v_prod.model_number,
@@ -1716,15 +1635,18 @@ grant execute on function public.get_warranty_claim_details(uuid)   to authentic
 grant execute on function public.lookup_product_by_barcode(text)    to authenticated, anon;
 grant execute on function public.allocate_product_qr_labels(uuid, int) to authenticated;
 grant execute on function public.fetch_product_qr_labels(uuid)      to authenticated;
-grant execute on function public.record_product_scan_dispatch(text, text) to authenticated;
 
 -- Table and view grants (RLS policies govern row-level access)
-grant select, insert, update, delete on public.products         to authenticated, anon;
+-- Owner access to products and read-only catalogue grants are defined above.
 grant select, insert, update, delete on public.product_images  to authenticated, anon;
 grant select, insert, update, delete on public.product_qr_labels to authenticated;
 grant select                         on public.catalog_view     to authenticated, anon;
 grant select                         on public.catalog_images_view to authenticated, anon;
-grant select, update                 on public.profiles         to authenticated, anon;
+-- Role changes and approvals go through the owner-only RPCs.
+revoke insert, update, delete, truncate on public.profiles from public, anon, authenticated;
+grant select on public.profiles to authenticated;
+grant update (full_name, firm_name, phone, city, state, gst_number, address)
+  on public.profiles to authenticated;
 
 -- Internal functions kept revoked:
 revoke all on function public.handle_new_user()                 from public, authenticated;
@@ -1742,3 +1664,607 @@ revoke all on sequence public.product_code_seq from public, anon, authenticated;
 
 insert into public.business_settings (id) values (true)
   on conflict (id) do nothing;
+
+-- Product image management and complaint fields (0033)
+-- Restore fields used by the existing complaint search and form.
+alter table public.complaints add column if not exists reference_number text;
+alter table public.complaints add column if not exists unit_id text;
+
+-- Swap image metadata in a single database transaction after storage copies
+-- have succeeded. Any validation/constraint failure preserves the old gallery.
+create or replace function public.set_product_images(p_product_id uuid, p_images jsonb)
+returns void language plpgsql security definer set search_path = public, pg_temp as $fn$
+declare item jsonb;
+begin
+  if not public.is_owner() then raise exception 'Owner required' using errcode='42501'; end if;
+  perform 1 from public.products where id=p_product_id for update;
+  if not found then raise exception 'Product unavailable' using errcode='P0002'; end if;
+  if jsonb_typeof(p_images) is distinct from 'array' or jsonb_array_length(p_images)>6 then
+    raise exception 'Invalid gallery' using errcode='22023';
+  end if;
+  if jsonb_array_length(p_images)>0 and
+     (select count(*) from jsonb_array_elements(p_images) i where i->'is_primary'='true'::jsonb) <> 1 then
+    raise exception 'Choose one primary image' using errcode='22023';
+  end if;
+  if (select count(distinct i->>'storage_path') from jsonb_array_elements(p_images) i) <> jsonb_array_length(p_images) then
+    raise exception 'Invalid or duplicate image' using errcode='22023';
+  end if;
+  for item in select value from jsonb_array_elements(p_images) loop
+    if not exists(select 1 from public.product_images where product_id=p_product_id and storage_path=item->>'storage_path')
+       and (item->>'storage_path' !~ ('^products/'||p_product_id::text||'/[a-zA-Z0-9_-]+[.]jpg$')
+            or not exists(select 1 from storage.objects o where o.bucket_id='product-images' and o.name=item->>'storage_path')) then
+       raise exception 'Unknown product photo' using errcode='22023';
+    end if;
+  end loop;
+  delete from public.product_images where product_id=p_product_id;
+  insert into public.product_images(product_id,storage_path,sort_order,is_primary)
+    select p_product_id,i->>'storage_path',n-1,(i->>'is_primary')::boolean
+    from jsonb_array_elements(p_images) with ordinality imgs(i,n);
+end; $fn$;
+revoke all on function public.set_product_images(uuid,jsonb) from public,anon,authenticated;
+grant execute on function public.set_product_images(uuid,jsonb) to authenticated;
+
+-- Replacement reminders (0032)
+-- Install after 0031. The worker and its clock are enabled separately.
+begin;
+
+create table if not exists public.replacement_reminders (
+  id uuid primary key default gen_random_uuid(),
+  registration_id uuid references public.unit_registrations(id) on delete cascade,
+  customer_name text not null,
+  phone_e164 text not null check (phone_e164 ~ '^[+]91[6-9][0-9]{9}$'),
+  product_name text not null,
+  part_name text not null,
+  scheduled_at timestamptz not null,
+  opt_in boolean not null,
+  confirmed_at timestamptz not null default now(),
+  confirmed_by uuid references public.profiles(id) on delete set null,
+  status text not null default 'pending'
+    check (status in ('pending','sending','sent','failed','unknown','cancelled')),
+  claimed_at timestamptz,
+  sent_at timestamptz,
+  cancelled_at timestamptz,
+  provider_message_id text unique,
+  last_error text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (opt_in or status = 'cancelled'),
+  check ((status = 'sent') = (sent_at is not null and provider_message_id is not null))
+);
+
+create index if not exists replacement_reminders_due
+  on public.replacement_reminders(scheduled_at, id) where status = 'pending';
+create index if not exists replacement_reminders_registration
+  on public.replacement_reminders(registration_id);
+-- A timed-out Save followed by the same Save cannot queue a second message.
+create unique index if not exists replacement_reminders_once
+  on public.replacement_reminders(phone_e164, lower(product_name), lower(part_name),
+    date_trunc('minute', scheduled_at at time zone 'UTC'))
+  where status <> 'cancelled';
+
+alter table public.replacement_reminders enable row level security;
+drop policy if exists reminders_owner_read on public.replacement_reminders;
+create policy reminders_owner_read on public.replacement_reminders
+  for select to authenticated using (public.is_owner());
+revoke all on public.replacement_reminders from public, anon, authenticated;
+grant select on public.replacement_reminders to authenticated;
+
+-- Match the app's national and international forms without silently
+-- accepting an extension, a different country, or misplaced plus signs.
+create or replace function public.reminder_mobile(p_phone text)
+returns text language sql immutable strict set search_path = '' as $$
+  select '+91' || substring(regexp_replace(p_phone, '[[:space:]()-]', '', 'g')
+    from '^(?:[+]?91|0)?([6-9][0-9]{9})$');
+$$;
+
+-- A correction must never transfer opt-in to another person or leave a
+-- scheduled delivery going to an obsolete number. Formatting is immaterial.
+create or replace function public.cancel_changed_contact_reminders()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if public.reminder_mobile(old.customer_phone) is distinct from public.reminder_mobile(new.customer_phone)
+      or btrim(old.customer_name) is distinct from btrim(new.customer_name) then
+    update public.replacement_reminders set status = 'cancelled', opt_in = false,
+      cancelled_at = now(), updated_at = now()
+    where registration_id = new.id and status = 'pending';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.reminder_mobile(text), public.cancel_changed_contact_reminders()
+  from public, anon, authenticated;
+drop trigger if exists cancel_changed_contact_reminders on public.unit_registrations;
+create trigger cancel_changed_contact_reminders
+  after update of customer_name, customer_phone on public.unit_registrations
+  for each row execute function public.cancel_changed_contact_reminders();
+
+-- Only an approved owner may confirm WhatsApp permission and change a schedule.
+-- Retain a snapshot so a change to a registration cannot redirect a message.
+create or replace function public.save_replacement_reminder(
+  p_id uuid, p_registration_id uuid, p_customer_name text, p_phone_e164 text,
+  p_product_name text, p_part_name text, p_scheduled_at timestamptz, p_opt_in boolean
+) returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_id uuid;
+  v_field text;
+begin
+  if not public.is_owner() then
+    raise exception 'Owner access required' using errcode = '42501';
+  end if;
+  if p_opt_in is not true or p_scheduled_at is null or not isfinite(p_scheduled_at)
+     or p_scheduled_at <= clock_timestamp()
+     or coalesce(p_phone_e164,'') !~ '^[+]91[6-9][0-9]{9}$' then
+    raise exception 'Check permission, mobile number and future date' using errcode = '22023';
+  end if;
+  foreach v_field in array array[p_customer_name,p_product_name,p_part_name] loop
+    if coalesce(length(btrim(v_field)),0) not between 1 and 100
+       or v_field ~ '[[:cntrl:]]' then
+      raise exception 'Enter a short single-line name' using errcode = '22023';
+    end if;
+  end loop;
+  p_customer_name := regexp_replace(btrim(p_customer_name), ' +', ' ', 'g');
+  p_product_name := regexp_replace(btrim(p_product_name), ' +', ' ', 'g');
+  p_part_name := regexp_replace(btrim(p_part_name), ' +', ' ', 'g');
+
+  -- Serialize with edits to the registration. A stale form must not
+  -- re-create a cancelled job for the old contact after an edit commits.
+  if p_registration_id is not null then
+    perform 1 from public.unit_registrations u
+     where u.id = p_registration_id
+       and public.reminder_mobile(u.customer_phone) = p_phone_e164
+       and regexp_replace(btrim(u.customer_name), ' +', ' ', 'g') = p_customer_name
+     for share;
+    if not found then
+      raise exception 'Registration or contact changed' using errcode = '23503';
+    end if;
+  end if;
+
+  if p_id is null then
+    insert into public.replacement_reminders
+      (registration_id, customer_name, phone_e164, product_name, part_name,
+       scheduled_at, opt_in, confirmed_by)
+      values (p_registration_id, p_customer_name, p_phone_e164, p_product_name,
+              p_part_name, p_scheduled_at, true, auth.uid())
+      returning id into v_id;
+  else
+    update public.replacement_reminders set
+      registration_id = p_registration_id, customer_name = p_customer_name,
+      phone_e164 = p_phone_e164, product_name = p_product_name, part_name = p_part_name,
+      scheduled_at = p_scheduled_at, opt_in = true, confirmed_by = auth.uid(),
+      confirmed_at = now(), updated_at = now()
+    where id = p_id and status = 'pending'
+      and registration_id is not distinct from p_registration_id
+    returning id into v_id;
+    if not found then
+      raise exception 'Reminder no longer pending' using errcode = 'P0002';
+    end if;
+  end if;
+  return v_id;
+end;
+$$;
+
+create or replace function public.cancel_replacement_reminder(p_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_owner() then
+    raise exception 'Owner access required' using errcode = '42501';
+  end if;
+  update public.replacement_reminders set status = 'cancelled', opt_in = false,
+    cancelled_at = now(), updated_at = now() where id = p_id and status = 'pending';
+  if not found then
+    raise exception 'Reminder no longer pending' using errcode = 'P0002';
+  end if;
+end;
+$$;
+
+create or replace function public.cancel_phone_reminders(p_phone_e164 text)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare v_count integer;
+begin
+  if not public.is_owner() then
+    raise exception 'Owner access required' using errcode = '42501';
+  end if;
+  update public.replacement_reminders set status = 'cancelled', opt_in = false,
+    cancelled_at = now(), updated_at = now()
+    where phone_e164 = p_phone_e164 and status = 'pending';
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
+-- Claim exactly one job just before its HTTP request. Concurrent invocations
+-- skip locked rows. Never replay in-flight requests after an ambiguous outcome.
+create or replace function public.claim_replacement_reminder()
+returns table (id uuid, customer_name text, phone_e164 text, product_name text,
+               part_name text, scheduled_at timestamptz)
+language plpgsql security definer set search_path = '' as $$
+begin
+  update public.replacement_reminders r
+     set status = 'unknown', last_error = 'Check WhatsApp before rescheduling', updated_at = now()
+   where r.status = 'sending' and r.claimed_at < now() - interval '5 minutes';
+  -- Do not deliver stale reminders after an extended outage or disabled job.
+  update public.replacement_reminders r
+     set status = 'failed', last_error = 'Reminder overdue by more than a day', updated_at = now()
+   where r.status = 'pending' and r.scheduled_at < now() - interval '24 hours';
+  return query
+    with next_job as (
+      select r.id from public.replacement_reminders r
+       where r.status = 'pending' and r.opt_in and r.scheduled_at <= now()
+       order by r.scheduled_at, r.id limit 1 for update skip locked
+    )
+    update public.replacement_reminders r
+       set status = 'sending', claimed_at = now(), updated_at = now()
+      from next_job j where j.id = r.id
+    returning r.id, r.customer_name, r.phone_e164, r.product_name, r.part_name, r.scheduled_at;
+end;
+$$;
+
+create or replace function public.finish_replacement_reminder(
+  p_id uuid, p_status text, p_message_id text, p_error text
+) returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if p_status is null or p_status not in ('sent','failed','unknown')
+     or (p_status = 'sent' and nullif(btrim(p_message_id),'') is null) then
+    raise exception 'Invalid send result' using errcode = '22023';
+  end if;
+  update public.replacement_reminders set
+      status = p_status, updated_at = now(),
+      provider_message_id = case when p_status = 'sent' then p_message_id end,
+      sent_at = case when p_status = 'sent' then now() end,
+      last_error = case when p_status <> 'sent' then left(p_error, 150) end
+    where id = p_id and status = 'sending';
+  return found;
+end;
+$$;
+
+revoke all on function
+  public.save_replacement_reminder(uuid,uuid,text,text,text,text,timestamptz,boolean),
+  public.cancel_replacement_reminder(uuid), public.cancel_phone_reminders(text)
+  from public, anon, authenticated;
+grant execute on function
+  public.save_replacement_reminder(uuid,uuid,text,text,text,text,timestamptz,boolean),
+  public.cancel_replacement_reminder(uuid), public.cancel_phone_reminders(text)
+  to authenticated;
+revoke all on function public.claim_replacement_reminder(),
+  public.finish_replacement_reminder(uuid,text,text,text) from public, anon, authenticated;
+-- Standalone Postgres test databases may not supply the Supabase service role.
+do $grant_worker$
+begin
+  if exists (select from pg_roles where rolname = 'service_role') then
+    grant execute on function public.claim_replacement_reminder(),
+      public.finish_replacement_reminder(uuid,text,text,text) to service_role;
+  end if;
+end;
+$grant_worker$;
+
+commit;
+
+-- 0034 | New stock and unit codes
+-- Add stock to an existing product without renaming the product or earlier units.
+begin;
+create table if not exists public.product_stock_receipts (
+  request_id uuid primary key,
+  actor uuid not null,
+  product_id uuid not null references public.products(id) on delete cascade,
+  batch_code text not null,
+  quantity int not null check (quantity between 1 and 1000),
+  result jsonb not null,
+  created_at timestamptz not null default now()
+);
+alter table public.product_stock_receipts enable row level security;
+revoke all on table public.product_stock_receipts from public,anon,authenticated;
+
+create index if not exists qr_labels_serial_folded on public.product_qr_labels (upper(qr_code));
+create index if not exists qr_labels_by_number on public.product_qr_labels
+  ((substring(qr_code from '-([0-9]{1,10})$')::bigint));
+create index if not exists registrations_serial_folded on public.unit_registrations (upper(btrim(unit_id)));
+
+-- Keep old registrations readable even if the product never had a printed QR.
+create or replace function public.freeze_product_code()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.product_code is distinct from old.product_code and (
+       exists (select from public.product_qr_labels where product_id=old.id)
+       or exists (select from public.unit_registrations where product_id=old.id
+                  or (product_id is null and upper(btrim(unit_id))=upper(old.product_code)))
+  ) then
+    raise exception 'product_code is locked after labels or purchases. Use Add new stock.' using errcode='23514';
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+revoke all on function public.freeze_product_code() from public, anon, authenticated;
+
+create or replace function public.add_product_stock(
+  p_product_id uuid, p_batch_code text, p_quantity int, p_request_id uuid
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_product public.products%rowtype;
+  v_receipt public.product_stock_receipts%rowtype;
+  v_batch text := btrim(p_batch_code);
+  v_start int;
+  v_stock int;
+  v_labels jsonb;
+  v_result jsonb;
+  v_tracker jsonb;
+  v_capacity int;
+begin
+  if not public.is_owner() then
+    raise exception 'Owner required' using errcode='42501';
+  end if;
+  if p_request_id is null or p_quantity is null or p_quantity not between 1 and 1000
+      or nullif(v_batch,'') is null then
+    raise exception 'Invalid stock request' using errcode='22023';
+  end if;
+  -- Use the same lock as the Print labels action. A retry waits for a
+  -- previous commit and returns that exact receipt, including its serials.
+  select * into v_product from public.products where id=p_product_id for update;
+  if not found then raise exception 'Unknown product' using errcode='P0002'; end if;
+  if v_batch <> v_product.product_code and v_batch !~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$' then
+    raise exception 'Invalid batch code' using errcode='22023';
+  end if;
+  select * into v_receipt from public.product_stock_receipts where request_id=p_request_id;
+  if found then
+    if (v_receipt.actor,v_receipt.product_id,v_receipt.batch_code,v_receipt.quantity)
+        is distinct from (auth.uid(),p_product_id,v_batch,p_quantity) then
+      raise exception 'Request already used for another stock entry' using errcode='22023';
+    end if;
+    return v_receipt.result;
+  end if;
+  if exists (select from public.products where id<>p_product_id and upper(product_code)=upper(v_batch))
+     or exists (select from public.product_qr_labels where product_id<>p_product_id
+                and upper(regexp_replace(qr_code, '-[0-9]+$', ''))=upper(v_batch)) then
+    raise exception 'Batch code belongs to another product' using errcode='23505';
+  end if;
+  v_tracker := coalesce(v_product.specifications->'_label_tracker','{}'::jsonb);
+  select greatest(coalesce(max(sequence_number),0), coalesce((v_tracker->>'last_sequence')::int,0),
+                  coalesce((v_tracker->>'total_capacity')::int,0),coalesce(v_product.stock_quantity,0))
+    into v_start from public.product_qr_labels where product_id=p_product_id;
+  v_stock := coalesce(v_product.stock_quantity,0)+p_quantity;
+  v_capacity := greatest(v_start, coalesce((v_tracker->>'total_capacity')::int,0),
+                         coalesce(v_product.stock_quantity,0)) + p_quantity;
+
+  with inserted as (
+    insert into public.product_qr_labels(product_id,qr_code,sequence_number)
+    select p_product_id, v_batch || '-' || lpad(n::text,greatest(3,length(n::text)),'0'), n
+    from generate_series(v_start+1,v_start+p_quantity) batch(n)
+    returning qr_code,sequence_number
+  )
+  select jsonb_agg(qr_code order by sequence_number) into v_labels from inserted;
+  if exists (
+    select from jsonb_array_elements_text(v_labels) as generated(code)
+    where exists (select from public.unit_registrations where upper(btrim(unit_id))=upper(code))
+      or exists (select from public.products where upper(product_code)=upper(code))
+      or exists (select from public.product_qr_labels where upper(qr_code)=upper(code) and qr_code<>code)
+  ) then
+    raise exception 'Serial already in use' using errcode='23505';
+  end if;
+
+  update public.products set stock_quantity=v_stock,in_stock=true,
+    specifications=jsonb_set(specifications,'{_label_tracker}',jsonb_build_object(
+      'prefix',v_product.product_code||'-','start_number',1,'pad_length',3,
+      'last_sequence',v_start+p_quantity,'total_capacity',v_capacity,
+      'total_generated',v_start+p_quantity))
+  where id=p_product_id;
+  v_result := jsonb_build_object('stock_quantity',v_stock,'first_code',v_labels->>0,
+                                'last_code',v_labels->>(p_quantity-1),'labels',v_labels);
+  insert into public.product_stock_receipts(request_id,actor,product_id,batch_code,quantity,result)
+  values(p_request_id,auth.uid(),p_product_id,v_batch,p_quantity,v_result);
+  return v_result;
+end;
+$$;
+
+-- Short numbers repeat across products. Offer choices rather than guessing.
+-- No names, mobile numbers or account details of buyers leave this function.
+create or replace function public.resolve_unit_labels(p_input text)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_input text := upper(btrim(p_input));
+  v_number bigint;
+  v_exact boolean;
+  v_result jsonb;
+begin
+  if not public.is_approved() then raise exception 'Approval required' using errcode='42501'; end if;
+  if nullif(v_input,'') is null or length(v_input)>75 then return '[]'::jsonb; end if;
+  if v_input ~ '^[0-9]{1,10}$' then v_number := v_input::bigint; end if;
+  select exists(select from public.product_qr_labels where upper(qr_code)=v_input) into v_exact;
+  select coalesce(jsonb_agg(row_to_json(matches)),'[]'::jsonb) into v_result
+  from (
+    select q.qr_code as serial_number,p.product_code,p.name as product_name,
+      exists(select from public.unit_registrations r
+             where upper(btrim(r.unit_id)) = upper(q.qr_code)
+             and (r.product_id is null or r.product_id=p.id)) as registered
+    from public.product_qr_labels q join public.products p on p.id=q.product_id
+    where (p.is_active or public.is_owner()) and
+      (upper(q.qr_code)=v_input or (not v_exact and (
+        substring(q.qr_code from '-([0-9]{1,10})$')::bigint=v_number or upper(p.product_code)=v_input or upper(p.model_number)=v_input
+        or upper(regexp_replace(q.qr_code,'-[0-9]+$',''))=v_input)))
+    order by p.name,p.product_code,q.sequence_number limit 100
+  ) matches;
+  return v_result;
+end;
+$$;
+
+revoke all on function public.resolve_unit_labels(text), public.add_product_stock(uuid,text,int,uuid)
+  from public,anon,authenticated;
+grant execute on function public.resolve_unit_labels(text), public.add_product_stock(uuid,text,int,uuid)
+  to authenticated;
+grant insert on public.scan_events to authenticated;
+
+-- Lock the unit identity for new sales and reject duplicate registrations.
+-- Leave historical records untouched, including records without a product ID.
+create or replace function public.guard_unit_registration()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_code text := upper(btrim(new.unit_id));
+  v_product public.products%rowtype;
+  v_label public.product_qr_labels%rowtype;
+begin
+  if tg_op='UPDATE' then
+    if new.unit_id is distinct from old.unit_id or
+       (new.product_id is distinct from old.product_id and new.product_id is not null) then
+      raise exception 'A registered unit cannot be renumbered' using errcode='23514';
+    end if;
+    return new;
+  end if;
+  if auth.uid() is not null and (not public.is_approved() or
+      (not public.is_owner() and new.registered_by is distinct from auth.uid())) then
+    raise exception 'Registration not allowed' using errcode='42501';
+  end if;
+  if new.product_id is null and auth.uid() is null then return new; end if;
+  if nullif(v_code,'') is null then raise exception 'Serial required' using errcode='22023'; end if;
+  select * into v_product from public.products where id=new.product_id for update;
+  if not found or (not v_product.is_active and not public.is_owner()) then
+    raise exception 'Unknown product' using errcode='P0002';
+  end if;
+  select * into v_label from public.product_qr_labels
+    where upper(qr_code)=v_code and product_id=new.product_id;
+  if found then
+    new.unit_id := v_label.qr_code;
+  elsif exists(select from public.product_qr_labels where product_id=new.product_id or upper(qr_code)=v_code)
+        or v_code not in (upper(v_product.product_code),upper(coalesce(v_product.model_number,'')),
+                          upper(v_product.id::text)) then
+    raise exception 'Select the full unit serial' using errcode='22023';
+  else
+    new.unit_id := v_product.product_code;
+    v_code := upper(new.unit_id);
+  end if;
+  if exists (select from public.unit_registrations where upper(btrim(unit_id))=v_code) then
+    raise exception 'This unit has already been registered' using errcode='23505';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists guard_unit_registration on public.unit_registrations;
+create trigger guard_unit_registration before insert or update of unit_id,product_id
+  on public.unit_registrations for each row execute function public.guard_unit_registration();
+revoke all on function public.guard_unit_registration() from public,anon,authenticated;
+
+-- Keep older Android installations compatible. The legacy RPC name mentions
+-- dispatch, but all scans are read-only for inventory, even at zero stock.
+create or replace function public.record_product_scan_dispatch(
+  p_product_identifier text, p_source text default 'camera'
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_product jsonb;
+  v_scan_id uuid;
+begin
+  if not public.is_approved() then raise exception 'Approval required' using errcode='42501'; end if;
+  v_product := public.lookup_product_by_barcode(p_product_identifier);
+  if v_product is null then raise exception 'Product not found' using errcode='P0002'; end if;
+  insert into public.scan_events(product_id,scanned_by,scanned_role,source)
+    values((v_product->>'product_id')::uuid,auth.uid(),public.auth_role(),
+      case when p_source='manual' then 'manual' else 'camera' end)
+    returning id into v_scan_id;
+  return jsonb_build_object('success',true,'scan_id',v_scan_id,'product_id',v_product->'product_id',
+    'product_code',v_product->'product_code','product_name',v_product->'product_name',
+    'previous_stock',v_product->'stock_quantity','new_stock',v_product->'stock_quantity');
+end;
+$$;
+revoke all on function public.record_product_scan_dispatch(text,text) from public,anon;
+grant execute on function public.record_product_scan_dispatch(text,text) to authenticated;
+drop policy if exists owner_only_inventory_update on public.products;
+create policy owner_only_inventory_update on public.products as restrictive for update
+  to authenticated,anon using(public.is_owner()) with check(public.is_owner());
+
+-- Printing the same range twice must return the same serials. Mixed batches
+-- keep their actual prefixes and gaps can be filled without renumbering.
+create or replace function public.ensure_product_label_range(
+  p_product_id uuid, p_first int, p_count int
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_product public.products%rowtype;
+  v_last bigint := p_first::bigint + p_count - 1;
+  v_labels jsonb;
+  v_limit int;
+begin
+  if not public.is_owner() then raise exception 'Owner required' using errcode='42501'; end if;
+  if p_first is null or p_first<1 or p_count is null or p_count not between 1 and 500 then
+    raise exception 'Invalid label range' using errcode='22023';
+  end if;
+  select * into v_product from public.products where id=p_product_id for update;
+  if not found then raise exception 'Product not found' using errcode='P0002'; end if;
+  select greatest(coalesce(max(sequence_number),0),coalesce(v_product.stock_quantity,0),
+      coalesce((v_product.specifications#>>'{_label_tracker,total_capacity}')::int,0),
+      coalesce((v_product.specifications#>>'{_label_tracker,last_sequence}')::int,0))
+    into v_limit from public.product_qr_labels where product_id=p_product_id;
+  if v_last > v_limit then raise exception 'Range exceeds available units' using errcode='22023'; end if;
+  insert into public.product_qr_labels(product_id,qr_code,sequence_number)
+    select p_product_id, v_product.product_code || '-' || lpad(n::text,greatest(3,length(n::text)),'0'), n
+    from generate_series(p_first,v_last::int) seq(n)
+    where not exists(select from public.product_qr_labels q
+                     where q.product_id=p_product_id and q.sequence_number=n);
+  select jsonb_agg(qr_code order by sequence_number) into v_labels from public.product_qr_labels
+    where product_id=p_product_id and sequence_number between p_first and v_last;
+  if exists (
+    select from jsonb_array_elements_text(v_labels) as generated(code)
+    where exists (select from public.product_qr_labels where upper(qr_code)=upper(code) and qr_code<>code)
+       or exists (select from public.products where upper(product_code)=upper(code))
+       or exists (select from public.unit_registrations where upper(btrim(unit_id))=upper(code) and product_id<>p_product_id)
+  ) then raise exception 'Serial already in use' using errcode='23505'; end if;
+  return v_labels;
+end;
+$$;
+revoke all on function public.ensure_product_label_range(uuid,int,int) from public,anon;
+grant execute on function public.ensure_product_label_range(uuid,int,int) to authenticated;
+
+-- Only allow a wholesaler to add a filter reminder for a registration
+-- they made. The details shown during consent are assertions, never overrides.
+create or replace function public.schedule_registration_filter(
+  p_registration_id uuid, p_product_id uuid, p_customer_name text,
+  p_phone_e164 text, p_product_name text, p_scheduled_at timestamptz, p_opt_in boolean
+) returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_customer text;
+  v_phone text;
+  v_product text;
+  v_id uuid;
+begin
+  if auth.uid() is null or public.is_approved() is not true
+     or public.auth_role() is distinct from 'wholesaler' then
+    raise exception 'Approved wholesaler required' using errcode = '42501';
+  end if;
+  if p_opt_in is not true or p_scheduled_at is null or not isfinite(p_scheduled_at)
+     or p_scheduled_at <= clock_timestamp() then
+    raise exception 'Check permission and future date' using errcode = '22023';
+  end if;
+
+  -- Serialize duplicate requests and contact edits for this registration.
+  select regexp_replace(btrim(u.customer_name), ' +', ' ', 'g'),
+         public.reminder_mobile(u.customer_phone),
+         regexp_replace(btrim(p.name), ' +', ' ', 'g')
+    into v_customer, v_phone, v_product
+    from public.unit_registrations u join public.products p on p.id = u.product_id
+   where u.id = p_registration_id and u.registered_by = auth.uid()
+     and u.product_id = p_product_id and p.is_active
+   for update of u;
+  if not found or v_phone is null or v_phone is distinct from p_phone_e164
+     or v_customer is distinct from regexp_replace(btrim(p_customer_name), ' +', ' ', 'g')
+     or v_product is distinct from regexp_replace(btrim(p_product_name), ' +', ' ', 'g') then
+    raise exception 'Registration or contact changed' using errcode = '23503';
+  end if;
+  if length(v_customer) not between 1 and 100 or length(v_product) not between 1 and 100
+     or v_customer ~ '[[:cntrl:]]' or v_product ~ '[[:cntrl:]]' then
+    raise exception 'Check customer and product names' using errcode = '22023';
+  end if;
+  if exists (select from public.replacement_reminders
+              where registration_id = p_registration_id and status in ('pending','sending')
+                and lower(part_name) in ('filter', 'ફિલ્ટર')) then
+    raise exception 'Filter reminder already active' using errcode = '23505';
+  end if;
+
+  insert into public.replacement_reminders
+    (registration_id, customer_name, phone_e164, product_name, part_name,
+     scheduled_at, opt_in, confirmed_by)
+  values (p_registration_id, v_customer, v_phone, v_product, 'Filter',
+          p_scheduled_at, true, auth.uid())
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+revoke all on function public.schedule_registration_filter(uuid,uuid,text,text,text,timestamptz,boolean)
+  from public, anon, authenticated;
+grant execute on function public.schedule_registration_filter(uuid,uuid,text,text,text,timestamptz,boolean)
+  to authenticated;
+commit;

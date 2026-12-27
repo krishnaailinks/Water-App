@@ -1061,15 +1061,16 @@ class AppLocalizationsGu extends AppLocalizations {
   String get dealerResetPassword => 'પાસવર્ડ રીસેટ મોકલો';
 
   @override
-  String get dealerResetPasswordTitle => 'રીસેટ લિંક મોકલવી?';
+  String get dealerResetPasswordTitle => 'પાસવર્ડ બદલવા કોડ મોકલવો છે?';
 
   @override
   String dealerResetPasswordBody(String firm) {
-    return '$firm ને નવો પાસવર્ડ સેટ કરવાની લિંક સાથે ઈમેલ મળશે. તમને પાસવર્ડ દેખાશે નહિં.';
+    return '$firm ને ઈમેલમાં કોડ મળશે. તેમને પાસવર્ડ ભૂલી ગયા છો અને પછી મારી પાસે કોડ છે પસંદ કરવાનું કહો.';
   }
 
   @override
-  String get dealerResetPasswordSent => 'રીસેટ લિંક મોકલી';
+  String get dealerResetPasswordSent =>
+      'પાસવર્ડ બદલવા માટે ઈમેલની વિનંતી મોકલી';
 
   @override
   String get dashboardTitle => 'ડેશબોર્ડ';
@@ -1250,7 +1251,8 @@ class AppLocalizationsGu extends AppLocalizations {
   String get moreExportCatalogue => 'કેટલોગ નિકાસ (PDF)';
 
   @override
-  String get moreExportCatalogueHelp => 'બંને ભાવ કૉલમ. ડીલર સાથે શેર ન કરો.';
+  String get moreExportCatalogueHelp =>
+      'ડીલરોના ખાનગી ભાવ સાથેની નકલ ફક્ત માલિક માટે છે.';
 
   @override
   String get moreExportDealers => 'ડીલર યાદી નિકાસ (CSV)';
@@ -1619,119 +1621,118 @@ class AppLocalizationsGu extends AppLocalizations {
   String get scanManualFieldLabel => 'પ્રોડક્ટ કોડ';
 
   @override
-  String get complaintsTitle => 'Complaints & Support';
+  String get complaintsTitle => 'ફરિયાદો અને સહાય';
 
   @override
   String get complaintsSubtitle =>
-      'Track and submit issues or service requests';
+      'ફરિયાદ કે સર્વિસની વિનંતી નોંધાવો અને તેની સ્થિતિ જુઓ';
 
   @override
-  String get complaintNewButton => 'New Complaint';
+  String get complaintNewButton => 'નવી ફરિયાદ';
 
   @override
-  String get complaintFieldSubject => 'Subject / Title';
+  String get complaintFieldSubject => 'વિષય';
 
   @override
-  String get complaintFieldCategory => 'Category';
+  String get complaintFieldCategory => 'ફરિયાદનો પ્રકાર';
 
   @override
-  String get complaintFieldProduct => 'Related Product (Optional)';
+  String get complaintFieldProduct => 'સંબંધિત પ્રોડક્ટ (વૈકલ્પિક)';
 
   @override
-  String get complaintFieldReference => 'Order / Invoice Reference (Optional)';
+  String get complaintFieldReference => 'ઓર્ડર કે ઇન્વોઇસ નંબર (વૈકલ્પિક)';
 
   @override
-  String get complaintFieldPriority => 'Priority';
+  String get complaintFieldPriority => 'અગ્રતા';
 
   @override
-  String get complaintFieldDescription => 'Description';
+  String get complaintFieldDescription => 'વિગત';
 
   @override
-  String get complaintFieldAttachments => 'Attachments / Photos';
+  String get complaintFieldAttachments => 'જોડેલી ફાઇલો અને ફોટા';
 
   @override
-  String get complaintAddPhoto => 'Add Photo';
+  String get complaintAddPhoto => 'ફોટો ઉમેરો';
 
   @override
-  String get complaintSubmitButton => 'Submit Complaint';
+  String get complaintSubmitButton => 'ફરિયાદ નોંધાવો';
 
   @override
-  String get complaintSubmittedTitle => 'Complaint Submitted';
+  String get complaintSubmittedTitle => 'ફરિયાદ નોંધાઈ';
 
   @override
   String complaintSubmittedBody(String ticketNumber) {
-    return 'Your complaint has been logged under ticket number $ticketNumber.';
+    return 'તમારી ફરિયાદનો ટિકિટ નંબર $ticketNumber છે.';
   }
 
   @override
-  String get complaintEmptyTitle => 'No Complaints Found';
+  String get complaintEmptyTitle => 'કોઈ ફરિયાદ મળી નથી';
 
   @override
-  String get complaintEmptyBody => 'You have not submitted any complaints yet.';
+  String get complaintEmptyBody => 'તમે હજી કોઈ ફરિયાદ નોંધાવી નથી.';
 
   @override
-  String get complaintCategoryProductIssue => 'Product Issue';
+  String get complaintCategoryProductIssue => 'પ્રોડક્ટમાં ખામી';
 
   @override
-  String get complaintCategoryInstallationIssue => 'Installation Issue';
+  String get complaintCategoryInstallationIssue => 'ઇન્સ્ટોલેશનની સમસ્યા';
 
   @override
-  String get complaintCategoryWarrantyIssue => 'Warranty Issue';
+  String get complaintCategoryWarrantyIssue => 'વોરંટીની સમસ્યા';
 
   @override
-  String get complaintCategoryDeliveryIssue => 'Delivery Issue';
+  String get complaintCategoryDeliveryIssue => 'ડિલિવરીની સમસ્યા';
 
   @override
-  String get complaintCategoryBillingIssue => 'Billing Issue';
+  String get complaintCategoryBillingIssue => 'બિલની સમસ્યા';
 
   @override
-  String get complaintCategoryTechnicalIssue => 'Technical Issue';
+  String get complaintCategoryTechnicalIssue => 'ટેક્નિકલ સમસ્યા';
 
   @override
-  String get complaintCategoryOther => 'Other';
+  String get complaintCategoryOther => 'અન્ય';
 
   @override
-  String get complaintPriorityLow => 'Low';
+  String get complaintPriorityLow => 'ઓછી';
 
   @override
-  String get complaintPriorityMedium => 'Medium';
+  String get complaintPriorityMedium => 'મધ્યમ';
 
   @override
-  String get complaintPriorityHigh => 'High';
+  String get complaintPriorityHigh => 'ઉચ્ચ';
 
   @override
-  String get complaintPriorityUrgent => 'Urgent';
+  String get complaintPriorityUrgent => 'તાત્કાલિક';
 
   @override
-  String get complaintStatusOpen => 'Open';
+  String get complaintStatusOpen => 'ખુલ્લી';
 
   @override
-  String get complaintStatusInProgress => 'In Progress';
+  String get complaintStatusInProgress => 'કાર્યવાહી ચાલુ છે';
 
   @override
-  String get complaintStatusResolved => 'Resolved';
+  String get complaintStatusResolved => 'ઉકેલાઈ';
 
   @override
-  String get complaintStatusClosed => 'Closed';
+  String get complaintStatusClosed => 'બંધ';
 
   @override
-  String get complaintMessagesHeader => 'Updates & Messages';
+  String get complaintMessagesHeader => 'અપડેટ અને સંદેશા';
 
   @override
-  String get complaintAddMessageHint => 'Type a message or response...';
+  String get complaintAddMessageHint => 'સંદેશ કે જવાબ લખો…';
 
   @override
-  String get complaintSendButton => 'Send';
+  String get complaintSendButton => 'મોકલો';
 
   @override
-  String get complaintInternalNoteLabel => 'Internal Admin Note (Owner only)';
+  String get complaintInternalNoteLabel => 'આંતરિક નોંધ (ફક્ત માલિક માટે)';
 
   @override
-  String get ownerComplaintsTitle => 'Complaint Management';
+  String get ownerComplaintsTitle => 'ફરિયાદોનું સંચાલન';
 
   @override
-  String get ownerComplaintsSubtitle =>
-      'Manage dealer service tickets and responses';
+  String get ownerComplaintsSubtitle => 'ડીલરોની સર્વિસ ટિકિટ જુઓ અને જવાબ આપો';
 
   @override
   String get unitDetailsTitle => 'પ્રોડક્ટ યુનિટ વિગત';
@@ -1864,4 +1865,350 @@ class AppLocalizationsGu extends AppLocalizations {
   @override
   String get scanMultipleQrFound =>
       'એક કરતાં વધુ QR કોડ મળ્યા. કૃપા કરીને એક QR કોડ ધરાવતી ઇમેજ પસંદ કરો.';
+
+  @override
+  String get customerPrice => 'ગ્રાહક ભાવ';
+
+  @override
+  String get customerPriceHelp =>
+      'કૅટલૉગ, શેર કરેલા સંદેશા અને ક્વોટેશનમાં આ ભાવ દેખાશે. MRP બતાવવા માટે ખાલી રાખો.';
+
+  @override
+  String get customerPriceMissing => 'ગ્રાહક ભાવ અથવા MRP દાખલ કરો.';
+
+  @override
+  String get customerPriceAboveMrp => 'ગ્રાહક ભાવ MRP કરતાં વધુ ન હોઈ શકે.';
+
+  @override
+  String get askForPrice => 'ભાવ માટે પૂછો';
+
+  @override
+  String get dealerMyPrices => 'મારા ભાવ';
+
+  @override
+  String get privateWholesalePrices => 'તમારા ખાનગી જથ્થાબંધ ભાવ';
+
+  @override
+  String get privatePricesHint =>
+      'અહીં માત્ર તમારા માટેના ભાવ દેખાય છે. ગ્રાહકોને કૅટલૉગ બતાવો.';
+
+  @override
+  String get privatePricesUnavailable =>
+      'તમારા ભાવ જોવા મંજૂર થયેલા હોલસેલર ખાતામાં સાઇન ઇન કરો.';
+
+  @override
+  String get privatePricesLoadError =>
+      'તમારા ભાવ લોડ થયા નથી. ઇન્ટરનેટ તપાસીને ફરી પ્રયાસ કરો.';
+
+  @override
+  String get remindersTitle => 'રિપ્લેસમેન્ટ રિમાઇન્ડર';
+
+  @override
+  String get remindersSubtitle =>
+      'ફિલ્ટર, નોઝલ અને અન્ય ભાગો બદલવા માટે WhatsApp સંદેશનો સમય નક્કી કરો.';
+
+  @override
+  String get reminderNew => 'રિમાઇન્ડર ઉમેરો';
+
+  @override
+  String get reminderEdit => 'રિમાઇન્ડર સુધારો';
+
+  @override
+  String get reminderSave => 'રિમાઇન્ડર સેટ કરો';
+
+  @override
+  String get reminderSaved => 'રિમાઇન્ડર સેટ કર્યું';
+
+  @override
+  String get reminderCancelTitle => 'આ રિમાઇન્ડર રદ કરવું છે?';
+
+  @override
+  String get reminderKeep => 'રાખો';
+
+  @override
+  String get reminderCancelled => 'રદ કર્યું';
+
+  @override
+  String get reminderPart => 'બદલવાનો ભાગ';
+
+  @override
+  String get reminderFilter => 'ફિલ્ટર';
+
+  @override
+  String get reminderFilterTitle => 'ફિલ્ટર બદલવું';
+
+  @override
+  String get reminderFilterAction => 'ફિલ્ટર રિમાઇન્ડર સેટ કરો';
+
+  @override
+  String get reminderFilterPrompt =>
+      'શું ગ્રાહકને ફિલ્ટર બદલવા માટે WhatsApp પર રિમાઇન્ડર જોઈએ છે?';
+
+  @override
+  String get reminderAfterInstallation =>
+      'ઇન્સ્ટોલેશન પછી, સવારે ૧૦ વાગ્યે (IST)';
+
+  @override
+  String get reminderFromToday => 'આજથી, સવારે ૧૦ વાગ્યે (IST)';
+
+  @override
+  String get reminderTwoYears => '2 વર્ષ';
+
+  @override
+  String reminderPreset(int months) {
+    String _temp0 = intl.Intl.pluralLogic(
+      months,
+      locale: localeName,
+      other: '$months મહિના',
+      one: '1 મહિનો',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get reminderAutomation =>
+      'આપમેળે મેસેજ મોકલવા માટે સર્વર પર WhatsApp ચાલુ હોવું જરૂરી છે.';
+
+  @override
+  String get reminderFilterDuplicate =>
+      'ફિલ્ટર રિમાઇન્ડર પહેલેથી સેટ છે. તેને બદલવા કે રદ કરવા માટે એડમિનનો સંપર્ક કરો.';
+
+  @override
+  String get reminderFilterUnavailable =>
+      'રિમાઇન્ડરની ખાતરી થઈ શકી નથી. ફરી પ્રયાસ કરતાં પહેલાં એડમિનને પૂછો.';
+
+  @override
+  String get reminderFilterDenied =>
+      'મંજૂર થયેલા હોલસેલર ખાતાથી ફક્ત તમારી નોંધણી માટે ફિલ્ટર રિમાઇન્ડર સેટ કરી શકો છો.';
+
+  @override
+  String get reminderNozzle => 'નોઝલ';
+
+  @override
+  String get reminderMobile => 'WhatsApp મોબાઇલ નંબર';
+
+  @override
+  String get reminderPhoneError =>
+      'ભારતનો માન્ય ૧૦ અંકનો મોબાઇલ નંબર દાખલ કરો.';
+
+  @override
+  String get reminderSchedule => 'WhatsApp પર એક વાર મોકલો';
+
+  @override
+  String get reminderDate => 'તારીખ પસંદ કરો';
+
+  @override
+  String get reminderTime => 'સમય પસંદ કરો';
+
+  @override
+  String get reminderTimeZone => 'ભારતીય સમય (IST) · UTC+05:30';
+
+  @override
+  String get reminderFuture =>
+      'ભારતીય સમય મુજબ ભવિષ્યની તારીખ અને સમય પસંદ કરો.';
+
+  @override
+  String get reminderConsent =>
+      'ગ્રાહકે આ નંબર પર WhatsApp દ્વારા ભાગ બદલવાનું રિમાઇન્ડર મેળવવા સંમતિ આપી છે.';
+
+  @override
+  String get reminderConsentError =>
+      'સમય નક્કી કરતાં પહેલાં ગ્રાહકની સંમતિની ખાતરી કરો.';
+
+  @override
+  String get reminderSearch => 'ગ્રાહક, ફોન, ઉત્પાદન કે ભાગ શોધો';
+
+  @override
+  String get reminderEmpty => 'હજુ કોઈ રિમાઇન્ડર નથી';
+
+  @override
+  String get reminderEmptyHint =>
+      'અહીં રિમાઇન્ડર ઉમેરો અથવા ગ્રાહકની વિગતો માટે નોંધાયેલા ઉત્પાદનમાંથી ઉમેરો.';
+
+  @override
+  String get reminderNoMatch => 'મેળ ખાતું રિમાઇન્ડર મળ્યું નથી';
+
+  @override
+  String get reminderNoMatchHint => 'શોધ અથવા સ્થિતિનું ફિલ્ટર બદલો.';
+
+  @override
+  String get reminderActive => 'આગામી';
+
+  @override
+  String get reminderHistory => 'ઇતિહાસ';
+
+  @override
+  String get reminderAttention => 'તપાસ બાકી';
+
+  @override
+  String get reminderPending => 'સમય નક્કી કર્યો';
+
+  @override
+  String get reminderLate => 'સમય વીતી ગયો';
+
+  @override
+  String get reminderSending => 'મોકલાઈ રહ્યું છે';
+
+  @override
+  String get reminderSent => 'WhatsApp દ્વારા સ્વીકૃત';
+
+  @override
+  String get reminderFailed => 'મોકલી શકાયું નહીં';
+
+  @override
+  String get reminderUnknown => 'સ્થિતિ અજ્ઞાત';
+
+  @override
+  String get reminderCheck =>
+      'બીજો સંદેશ સેટ કરતાં પહેલાં WhatsApp પર અગાઉના સંદેશની સ્થિતિ તપાસો.';
+
+  @override
+  String get reminderDuplicate =>
+      'આ રિમાઇન્ડર પહેલેથી સેટ છે. બીજું ઉમેરતાં પહેલાં યાદી તપાસો.';
+
+  @override
+  String get reminderChanged =>
+      'આ રિમાઇન્ડર બદલાઈ ગયું છે અથવા હવે બાકી નથી. યાદી ફરી લોડ કરો.';
+
+  @override
+  String get reminderMissingRegistration =>
+      'નોંધણી કે ગ્રાહકની વિગતો બદલાઈ છે. નોંધણીની યાદી રિફ્રેશ કરીને ફરી પ્રયાસ કરો.';
+
+  @override
+  String get reminderNotEnabled =>
+      'રિમાઇન્ડર સેવા હજી શરૂ થઈ નથી. સંચાલકનો સંપર્ક કરો.';
+
+  @override
+  String get reminderInvalid =>
+      'ગ્રાહકની વિગતો, ભાગનું નામ, સંમતિ અને સમય તપાસો.';
+
+  @override
+  String get reminderOwnerOnly => 'માત્ર મંજૂર માલિક રિમાઇન્ડર સંભાળી શકે છે.';
+
+  @override
+  String get reminderSaveError =>
+      'ફેરફારની ખાતરી થઈ શકી નથી. ફરી પ્રયાસ કરતાં પહેલાં યાદી ફરી લોડ કરો.';
+
+  @override
+  String get reminderTextError => 'એક લીટીમાં વધુમાં વધુ ૧૦૦ અક્ષર લખો.';
+
+  @override
+  String get reminderCancelAll => 'આ નંબરનાં બધાં બાકી રિમાઇન્ડર રદ કરો';
+
+  @override
+  String get reminderCancelAllConfirm => 'બધાં રદ કરો';
+
+  @override
+  String get reminderCancelOne => 'એક રદ કરો';
+
+  @override
+  String get reminderCancelDone => 'રિમાઇન્ડર રદ કર્યાં';
+
+  @override
+  String get reminderCancelOneDone => 'રિમાઇન્ડર રદ કર્યું';
+
+  @override
+  String get formChooseCategory => 'પ્રોડક્ટની શ્રેણી પસંદ કરો.';
+
+  @override
+  String get formCheckPrices =>
+      'ગ્રાહકની કિંમત અથવા MRP અને બંને ડીલરના ભાવ તપાસો.';
+
+  @override
+  String get formCheckStock => 'સ્ટોકમાં શૂન્ય કે તેથી વધુ સંખ્યા દાખલ કરો.';
+
+  @override
+  String get formPhotosRetry =>
+      'પ્રોડક્ટ સાચવી છે. ફોટા બદલાયા નથી. ફરી પ્રયાસ કરવા સાચવો દબાવો.';
+
+  @override
+  String get formDuplicateCode =>
+      'આ કોડ વપરાયેલો છે. બીજો કોડ પસંદ કરો અથવા નવી પ્રોડક્ટ માટે ખાલી રાખો.';
+
+  @override
+  String get formCodeLocked => 'આ કોડ લેબલ પર છપાયેલો છે. મૂળ કોડ જ રાખો.';
+
+  @override
+  String get formAutomaticCode => 'વૈકલ્પિક · ખાલી રાખતાં આપમેળે બનશે';
+
+  @override
+  String get photosReplace => 'ફોટો બદલો';
+
+  @override
+  String get photosReplaceFailed => 'ફોટો અપલોડ થયો નથી. જૂનો ફોટો સાચવેલો છે.';
+
+  @override
+  String get forgotPassword => 'પાસવર્ડ ભૂલી ગયા છો?';
+
+  @override
+  String get resetTitle => 'પાસવર્ડ ફરી સેટ કરો';
+
+  @override
+  String get recoveryEmailHelp => 'તમે લૉગ ઇન માટે વાપરો તે ઈમેલ દાખલ કરો.';
+
+  @override
+  String get sendCode => 'ઈમેલ પર કોડ મોકલો';
+
+  @override
+  String get alreadyHaveCode => 'મારી પાસે કોડ છે';
+
+  @override
+  String get resendCode => 'બીજો કોડ મોકલો';
+
+  @override
+  String get codeLabel => 'ચકાસણી કોડ';
+
+  @override
+  String get resetSent =>
+      'જો આ ઈમેલ પર ખાતું હશે તો કોડ માટે ઇનબોક્સ અને સ્પામ ફોલ્ડર તપાસો.';
+
+  @override
+  String get resetReverify =>
+      'પાસવર્ડ બદલવાની પુષ્ટિ કરવા ઈમેલમાં આવેલો કોડ તપાસો.';
+
+  @override
+  String get badCode =>
+      'કોડ ખોટો છે અથવા તેની સમયમર્યાદા પૂરી થઈ છે. તપાસો અથવા નવો કોડ મેળવો.';
+
+  @override
+  String get resetComplete => 'પાસવર્ડ બદલાયો છે. નવા પાસવર્ડથી લૉગ ઇન કરો.';
+
+  @override
+  String get passwordReuse => 'હાલના પાસવર્ડથી અલગ પાસવર્ડ પસંદ કરો.';
+
+  @override
+  String get passwordPolicy =>
+      'અક્ષરો, અંકો અને ચિહ્નો સાથે વધુ મજબૂત પાસવર્ડ રાખો.';
+
+  @override
+  String get passwordLoginAgain =>
+      'ફરી લૉગ ઇન કરો અથવા પાસવર્ડ ભૂલી ગયા છો તે વિકલ્પ પસંદ કરો.';
+
+  @override
+  String get reminderRegistrationDeleted =>
+      'આ નોંધણી સાથે જોડાયેલાં બધાં રિમાઇન્ડર પણ દૂર થશે.';
+
+  @override
+  String get reminderRegistrationChanged =>
+      'ગ્રાહકનું નામ કે મોબાઇલ નંબર બદલવાથી આ નોંધણીનાં બાકી રિમાઇન્ડર રદ થશે. નવાં રિમાઇન્ડર માટે ફરી સંમતિ લો.';
+
+  @override
+  String get reminderContactHelp =>
+      'નામ કે નંબર બદલવા પહેલાં નોંધણીમાં ફેરફાર કરો.';
+
+  @override
+  String get registerPurchase => 'ખરીદી નોંધો';
+
+  @override
+  String get purchaseSaved => 'ખરીદી નોંધાઈ ગઈ';
+
+  @override
+  String get purchaseReminderPrompt =>
+      'ફિલ્ટર, નોઝલ કે બીજો ભાગ બદલવા માટે WhatsApp રિમાઇન્ડર સેટ કરવું છે?';
+
+  @override
+  String get registrationListTitle => 'પ્રોડક્ટ નોંધણીઓ';
+
+  @override
+  String get registrationListHint => 'વૉરંટી અને ભાગ બદલવાનાં રિમાઇન્ડર સંભાળો';
 }

@@ -129,7 +129,10 @@ class _AppTextFieldState extends State<AppTextField> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Row(
+        Wrap(
+          spacing: Spacing.x2,
+          runSpacing: Spacing.x1,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
             Text(
               widget.label,
@@ -138,7 +141,6 @@ class _AppTextFieldState extends State<AppTextField> {
               ),
             ),
             if (widget.trailingLabel != null) ...<Widget>[
-              const SizedBox(width: Spacing.x2),
               Text(
                 widget.trailingLabel!,
                 style: theme.textTheme.bodySmall?.copyWith(

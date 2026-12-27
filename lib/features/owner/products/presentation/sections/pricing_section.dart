@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../../core/extensions/build_context_x.dart';
@@ -13,7 +12,7 @@ import '../../../../../domain/models/product_draft.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
 import '../../application/product_form_controller.dart';
 
-/// Wholesale, retail and MRP, with the dealer margin computed live.
+/// Customer, wholesale, retail and MRP, with the dealer margin computed live.
 ///
 /// The margin chip is the number the owner actually reasons about when pricing,
 /// so it updates on every keystroke rather than after saving.
@@ -23,6 +22,7 @@ class PricingSection extends ConsumerWidget {
     required this.productId,
     required this.draft,
     required this.mrpController,
+    required this.customerController,
     required this.wholesaleController,
     required this.retailController,
     super.key,
@@ -37,15 +37,14 @@ class PricingSection extends ConsumerWidget {
   /// Controller for the MRP field.
   final TextEditingController mrpController;
 
+  /// Customer amount displayed to everyone in the catalogue.
+  final TextEditingController customerController;
+
   /// Controller for the wholesale field.
   final TextEditingController wholesaleController;
 
   /// Controller for the retail field.
   final TextEditingController retailController;
-
-  static final List<TextInputFormatter> _moneyFormatters = <TextInputFormatter>[
-    FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
-  ];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -53,10 +52,13 @@ class PricingSection extends ConsumerWidget {
     final controller = ref.read(
       productFormControllerProvider(productId).notifier,
     );
+    // Validate the full text. A prefix formatter can silently turn a pasted
+    // amount such as "1,500.75" into a valid but incorrect price of "1".
     final validation = PriceRules.check(
       wholesale: draft.wholesalePrice,
       retail: draft.retailPrice,
       mrp: draft.mrp,
+      customer: draft.customerPrice,
     );
 
     return Column(
@@ -67,17 +69,41 @@ class PricingSection extends ConsumerWidget {
           controller: mrpController,
           trailingLabel: l10n.fieldOptional,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: _moneyFormatters,
           prefixIcon: Icons.sell_outlined,
           onChanged: controller.setMrp,
           validator: (_) => _mrpError(validation, l10n),
         ),
         const SizedBox(height: Spacing.x5),
         AppTextField(
+          label: l10n.customerPrice,
+          controller: customerController,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          prefixIcon: Icons.currency_rupee_rounded,
+          onChanged: controller.setCustomerPrice,
+          validator: (_) {
+            if (validation.errors.contains(PriceError.customerMissing)) {
+              return l10n.customerPriceMissing;
+            }
+            if (validation.errors.contains(PriceError.customerAboveMrp)) {
+              return l10n.customerPriceAboveMrp;
+            }
+            return validation.errors.contains(PriceError.customerInvalid)
+                ? l10n.priceErrorNotPositive
+                : null;
+          },
+        ),
+        const SizedBox(height: Spacing.x2),
+        Text(
+          l10n.customerPriceHelp,
+          style: context.textTheme.bodySmall?.copyWith(
+            color: AppColors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: Spacing.x5),
+        AppTextField(
           label: l10n.fieldWholesaleLabel,
           controller: wholesaleController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: _moneyFormatters,
           prefixIcon: Icons.storefront_outlined,
           onChanged: controller.setWholesalePrice,
           validator: (_) => _wholesaleError(validation, l10n),
@@ -87,7 +113,6 @@ class PricingSection extends ConsumerWidget {
           label: l10n.fieldRetailLabel,
           controller: retailController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: _moneyFormatters,
           prefixIcon: Icons.local_offer_outlined,
           onChanged: controller.setRetailPrice,
           validator: (_) => _retailError(validation, l10n),

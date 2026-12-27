@@ -5,6 +5,7 @@ import '../../../../../core/extensions/build_context_x.dart';
 import '../../../../../core/theme/app_colors.dart';
 import '../../../../../core/theme/app_spacing.dart';
 import '../../../../../core/widgets/app_badge.dart';
+import '../../../../../core/utils/product_code.dart';
 import '../../../../../core/widgets/app_text_field.dart';
 import '../../../../../domain/models/product_draft.dart';
 import '../../application/product_form_controller.dart';
@@ -42,16 +43,20 @@ class BarcodeModeSection extends ConsumerWidget {
     final String sectionTitle;
 
     if (!isEditing) {
-      generatedSerials = draft.generateStockSerials();
-      sectionTitle = 'Generated QR Labels (${generatedSerials.length} units):';
+      generatedSerials = draft.generateStockSerials(quantityOverride: currentStock.clamp(0, 10));
+      sectionTitle = 'QR preview (up to 10 of $currentStock)';
     } else {
+      final tracker = draft.extraMetadata['_label_tracker'];
+      final previous = tracker is Map
+          ? (tracker['last_sequence'] as num?)?.toInt() ?? initialStock
+          : initialStock;
       final added = currentStock - initialStock;
       if (added > 0) {
         generatedSerials = draft.generateStockSerials(
-          quantityOverride: added,
-          startSequence: initialStock + 1,
+          quantityOverride: added.clamp(0, 10),
+          startSequence: previous + 1,
         );
-        sectionTitle = 'Newly Added QR Labels ($added units):';
+        sectionTitle = 'QR preview (up to 10 of $added)';
       } else {
         generatedSerials = <String>[];
         sectionTitle = '';
@@ -73,10 +78,12 @@ class BarcodeModeSection extends ConsumerWidget {
           label: 'Product Code',
           hint: 'e.g. ABC-500-X or MWS-COM-001013-Q',
           controller: customCodeController,
-          trailingLabel: 'Required',
+          helperText: isEditing ? null : context.l10n.formAutomaticCode,
           textCapitalization: TextCapitalization.characters,
           validator: (val) =>
-              val == null || val.trim().isEmpty ? 'Product code is required' : null,
+              (!isEditing && (val ?? '').trim().isEmpty) ||
+              val == draft.productCode || ProductCode.isValid(val)
+              ? null : context.l10n.scanInvalidCode,
           onChanged: (String val) {
             controller.setCustomCode(val);
           },
@@ -97,13 +104,13 @@ class BarcodeModeSection extends ConsumerWidget {
                   children: <Widget>[
                     const Icon(Icons.qr_code_2, size: 18, color: AppColors.primary),
                     const SizedBox(width: Spacing.x2),
-                    Text(
+                    Expanded(child: Text(
                       sectionTitle,
                       style: context.textTheme.labelMedium?.copyWith(
                         color: AppColors.ink,
                         fontWeight: FontWeight.w600,
                       ),
-                    ),
+                    )),
                   ],
                 ),
                 const SizedBox(height: Spacing.x2),
@@ -144,7 +151,7 @@ class BarcodeModeSection extends ConsumerWidget {
                 const SizedBox(width: Spacing.x2),
                 Expanded(
                   child: Text(
-                    'Existing $initialStock labels remain active in database. Increase stock quantity to generate new labels.',
+                    'For a new batch, use Add new stock in Products. Existing labels keep their original codes.',
                     style: context.textTheme.bodySmall?.copyWith(
                       color: AppColors.textSecondary,
                     ),

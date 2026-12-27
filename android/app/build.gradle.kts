@@ -1,19 +1,19 @@
 import java.util.Properties
 
-// Release signing details, kept outside version control. A build on a machine
-// without key.properties still works: it falls back to the debug key below,
-// which is what keeps `flutter run --release` usable during development while
-// making a genuinely signed build a matter of dropping one file in place.
+// A production release must use the registered Play upload key.
 val keystoreProperties = Properties().apply {
     val file = rootProject.file("key.properties")
     if (file.exists()) {
         file.inputStream().use { load(it) }
     }
 }
-val hasReleaseKeystore = keystoreProperties.getProperty("storeFile")?.let { path ->
-    val f = file(path)
-    f.exists() || rootProject.file(path).exists()
-} ?: false
+val releaseStore = keystoreProperties.getProperty("storeFile")?.takeIf { it.isNotBlank() }?.let { path ->
+    listOf(file(path), rootProject.file(path)).firstOrNull { it.isFile }
+}
+val hasReleaseKeystore = releaseStore != null &&
+    listOf("storePassword", "keyAlias", "keyPassword").all {
+        !keystoreProperties.getProperty(it).isNullOrBlank()
+    }
 
 plugins {
     id("com.android.application")
@@ -114,7 +114,7 @@ android {
     signingConfigs {
         if (hasReleaseKeystore) {
             create("release") {
-                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storeFile = releaseStore
                 storePassword = keystoreProperties.getProperty("storePassword")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
@@ -124,16 +124,8 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                // No keystore on this machine. Debug keys keep the build
-                // running, but the output is NOT distributable.
-                logger.warn(
-                    "android/key.properties not found: signing the release " +
-                        "build with debug keys. This APK cannot be published."
-                )
-                signingConfigs.getByName("debug")
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
             }
             isMinifyEnabled = true
             isShrinkResources = true
@@ -155,6 +147,16 @@ kotlin {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // mobile_scanner 5.2.3 bundles a 4 KB-aligned arm64 decoder in 17.2.
+    // Keep scanning offline and support devices with 16 KB memory pages.
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("com.google.zxing:core:3.5.3")
+    testImplementation("junit:junit:4.13.2")
+    // The CameraX 1.3.3 image processor is also limited to 4 KB.
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("androidx.camera:camera-mlkit-vision:1.4.2")
 }
 
 // Only configure the flavour actually being built.
@@ -198,6 +200,16 @@ androidComponents {
             if (!variant.flavorName.equals(keep, ignoreCase = true)) {
                 variant.enable = false
             }
+        }
+    }
+}
+
+
+// Keep IDE sync and development builds available on machines without the private key.
+tasks.matching { it.name == "preProdReleaseBuild" }.configureEach {
+    doFirst {
+        check(hasReleaseKeystore) {
+            "Configure the registered upload keystore in android/key.properties before building prodRelease."
         }
     }
 }

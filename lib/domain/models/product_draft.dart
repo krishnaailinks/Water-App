@@ -1,7 +1,9 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../enums/product_category.dart';
+import 'price_validation.dart';
 import 'product.dart';
+import 'product_specifications.dart';
 
 part 'product_draft.freezed.dart';
 
@@ -62,6 +64,7 @@ class ProductDraft with _$ProductDraft {
     @Default('') String capacity,
     ProductCategory? category,
     @Default('') String mrp,
+    @Default('') String customerPrice,
     @Default('') String wholesalePrice,
     @Default('') String retailPrice,
     @Default(12) int warrantyMonths,
@@ -87,7 +90,7 @@ class ProductDraft with _$ProductDraft {
   ) {
     final extra = <String, dynamic>{
       for (final entry in product.specifications.entries)
-        if (entry.key.startsWith('_')) entry.key: entry.value,
+        if (isSpecificationMetadata(entry.key)) entry.key: entry.value,
     };
 
     return ProductDraft(
@@ -100,6 +103,7 @@ class ProductDraft with _$ProductDraft {
       capacity: product.capacity ?? '',
       category: product.category,
       mrp: product.mrp?.toString() ?? '',
+      customerPrice: product.customerPrice?.toString() ?? '',
       wholesalePrice: product.wholesalePrice.toString(),
       retailPrice: product.retailPrice.toString(),
       warrantyMonths: product.warrantyMonths ?? 12,
@@ -116,13 +120,16 @@ class ProductDraft with _$ProductDraft {
   bool get isEditing => id != null;
 
   /// Parsed wholesale price, or null when the field is empty or malformed.
-  double? get wholesaleValue => double.tryParse(wholesalePrice.trim());
+  double? get wholesaleValue => PriceRules.parseAmount(wholesalePrice);
 
   /// Parsed retail price, or null when the field is empty or malformed.
-  double? get retailValue => double.tryParse(retailPrice.trim());
+  double? get retailValue => PriceRules.parseAmount(retailPrice);
+
+  /// A blank entry uses the printed MRP in the customer catalogue.
+  double? get customerValue => PriceRules.parseAmount(customerPrice);
 
   /// Parsed MRP, or null when the field is empty or malformed.
-  double? get mrpValue => double.tryParse(mrp.trim());
+  double? get mrpValue => PriceRules.parseAmount(mrp);
 
   /// Parsed stock quantity, or null when blank.
   int? get stockQuantityValue => int.tryParse(stockQuantity.trim());
@@ -151,7 +158,7 @@ class ProductDraft with _$ProductDraft {
   Map<String, dynamic> get specificationsMap => <String, dynamic>{
     ...extraMetadata,
     for (final entry in specifications)
-      if (entry.isComplete && !entry.key.startsWith('_'))
+      if (entry.isComplete && !isSpecificationMetadata(entry.key))
         entry.key.trim(): entry.value.trim(),
   };
 

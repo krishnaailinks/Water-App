@@ -21,8 +21,15 @@ abstract interface class AuthRepository {
     required String password,
   });
 
-  /// Creates an account. The new profile is always pending approval.
+  /// Requests a signup code. Approval is decided by the server.
   Future<Result<void>> signUp(SignUpRequest request);
+
+  /// Resends a code only for an existing, unconfirmed signup.
+  Future<Result<void>> resendSignupCode(String email);
+
+  /// Exchanges the signup code for a normal application session.
+  Future<Result<void>> verifySignupCode(
+      {required String email, required String code});
 
   /// Ends the session, clearing the local token.
   Future<Result<void>> signOut();

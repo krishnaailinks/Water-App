@@ -3,11 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errors/app_failure.dart';
 import '../../../../core/errors/result.dart';
+import '../../../../data/repositories/supabase_product_repository.dart';
 import '../../../../domain/models/business_settings.dart';
 import '../../../../domain/models/product.dart';
 import '../../labels/data/label_pdf_builder.dart';
 import '../../labels/domain/label_sheet_spec.dart';
-import '../../labels/domain/product_label_tracker.dart';
 import '../../settings/application/business_settings_controller.dart';
 
 /// Generation result holding both raw job items and compiled PDF bytes.
@@ -41,13 +41,20 @@ class LabelGenerationService {
         jobItems.addAll(existingJobItems);
       } else {
         for (final product in selectedProducts) {
-          final qty = quantities[product.id] ?? (product.availableStock > 0 ? product.availableStock : 1);
-          final tracker = ProductLabelTracker.fromProduct(product);
-          final serials = tracker.getCustomLabels(qty);
+          final qty = quantities[product.id] ??
+              (product.availableStock > 0 ? product.availableStock : 1);
+          if (qty < 1 || qty > 500) {
+            return const ResultFailure(ServerFailure());
+          }
+          final labels = await _ref
+              .read(productRepositoryProvider)
+              .ensureLabelRange(product.id, 1, qty);
+          final serials = labels.valueOrNull;
+          if (serials == null) return ResultFailure(labels.failureOrNull!);
           jobItems.add(
             LabelJobItem(
               product: product,
-              serialNumbers: serials.isNotEmpty ? serials : <String>[product.productCode],
+              serialNumbers: serials,
             ),
           );
         }

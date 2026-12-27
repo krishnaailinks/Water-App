@@ -195,6 +195,7 @@ void main() {
         'product_code': 'MWS-DOM-001',
         'name': 'Maruti Domestic RO',
         'category': 'domestic',
+        'customer_price': 8000.0,
         'price': 6500.0,
         'wholesale_price': 5000.0,
         'retail_price': 6500.0,
@@ -206,7 +207,7 @@ void main() {
       final catalogProduct = CatalogProduct.fromJson(catalogJson);
       expect(catalogProduct.id, equals('prod-uuid-999'));
       expect(catalogProduct.productCode, equals('MWS-DOM-001'));
-      expect(catalogProduct.price, equals(6500.0));
+      expect(catalogProduct.price, equals(8000.0));
       expect(catalogProduct.primaryImagePath, equals('prod-uuid-999/primary.jpg'));
     });
   });

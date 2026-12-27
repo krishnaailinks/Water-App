@@ -23,7 +23,9 @@ mixin _$CatalogProduct {
   String get id => throw _privateConstructorUsedError;
   String get productCode => throw _privateConstructorUsedError;
   String get name => throw _privateConstructorUsedError;
-  ProductCategory get category => throw _privateConstructorUsedError;
+  ProductCategory get category =>
+      throw _privateConstructorUsedError;
+  @JsonKey(name: 'customer_price')
   double get price => throw _privateConstructorUsedError;
   bool get inStock => throw _privateConstructorUsedError;
   Map<String, dynamic> get specifications => throw _privateConstructorUsedError;
@@ -55,7 +57,7 @@ abstract class $CatalogProductCopyWith<$Res> {
       String productCode,
       String name,
       ProductCategory category,
-      double price,
+      @JsonKey(name: 'customer_price') double price,
       bool inStock,
       Map<String, dynamic> specifications,
       String? modelNumber,
@@ -165,7 +167,7 @@ abstract class _$$CatalogProductImplCopyWith<$Res>
       String productCode,
       String name,
       ProductCategory category,
-      double price,
+      @JsonKey(name: 'customer_price') double price,
       bool inStock,
       Map<String, dynamic> specifications,
       String? modelNumber,
@@ -268,7 +270,7 @@ class _$CatalogProductImpl extends _CatalogProduct {
       required this.productCode,
       required this.name,
       required this.category,
-      this.price = 0.0,
+      @JsonKey(name: 'customer_price') this.price = 0.0,
       this.inStock = true,
       final Map<String, dynamic> specifications = const <String, dynamic>{},
       this.modelNumber,
@@ -292,7 +294,7 @@ class _$CatalogProductImpl extends _CatalogProduct {
   @override
   final ProductCategory category;
   @override
-  @JsonKey()
+  @JsonKey(name: 'customer_price')
   final double price;
   @override
   @JsonKey()
@@ -393,7 +395,7 @@ abstract class _CatalogProduct extends CatalogProduct {
       required final String productCode,
       required final String name,
       required final ProductCategory category,
-      final double price,
+      @JsonKey(name: 'customer_price') final double price,
       final bool inStock,
       final Map<String, dynamic> specifications,
       final String? modelNumber,
@@ -416,6 +418,7 @@ abstract class _CatalogProduct extends CatalogProduct {
   @override
   ProductCategory get category;
   @override
+  @JsonKey(name: 'customer_price')
   double get price;
   @override
   bool get inStock;

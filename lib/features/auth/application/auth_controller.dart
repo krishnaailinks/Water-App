@@ -53,6 +53,18 @@ class AuthController extends _$AuthController {
   Future<AppFailure?> signUp(SignUpRequest request) =>
       _run(() => ref.read(authRepositoryProvider).signUp(request));
 
+  Future<AppFailure?> resendSignupCode(String email) =>
+      _run(() => ref.read(authRepositoryProvider).resendSignupCode(email));
+
+  Future<AppFailure?> verifySignupCode({
+    required String email,
+    required String code,
+  }) =>
+      _run(() => ref.read(authRepositoryProvider).verifySignupCode(
+            email: email,
+            code: code,
+          ));
+
   /// Ends the session.
   Future<AppFailure?> signOut() async {
     final failure =
@@ -67,7 +79,7 @@ class AuthController extends _$AuthController {
 
   Future<AppFailure?> _run(Future<Result<void>> Function() action) async {
     if (state.isLoading) {
-      return null;
+      return const AuthFailure(AuthFailureReason.rateLimited);
     }
 
     state = const AsyncValue<void>.loading();

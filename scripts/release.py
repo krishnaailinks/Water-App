@@ -7,49 +7,30 @@ one you meant to ship before you upload it.
     python scripts/release.py --bump patch     # 1.0.1+2 -> 1.0.2+3, then build
     python scripts/release.py --check          # preflight only, build nothing
 
-What this exists to prevent, because each of these has actually bitten this
-project:
-
-* A release signed with DEBUG keys. If android/app/<keystore> is missing,
-  Gradle prints one warning and signs with the debug key anyway -- the build
-  still says SUCCESSFUL, and Play rejects the upload. This refuses to build
-  unless the real keystore is present.
-
-* A bundle built WITHOUT --dart-define-from-file. That produces an app that
-  boots straight into the "missing configuration" screen, and nothing about
-  the build looks wrong. The build always passes the config, and afterwards
-  this reads the Supabase URL back out of the compiled binary to prove it
-  landed.
-
-* The version constants drifting apart. pubspec.yaml feeds the Android
-  version; AppConfig.appVersion feeds Sentry. They have shipped out of sync
-  before, filing crashes under a version that was never released. --bump
-  moves both, and the build is refused if they disagree.
-
-* Shipping the wrong Supabase project. config/prod.json has pointed at two
-  different projects; the preflight prints which one this build will embed so
-  you can stop before, not after.
-
-This NEVER uploads anything. The last thing it prints is the path to the .aab
-and what to do with it.
-
-Verification needs Android build-tools (aapt2), found via ANDROID_HOME /
-ANDROID_SDK_ROOT or the usual per-OS SDK location. If none is found the build
-still runs; only the deep verification is skipped, and that is said plainly.
+Check the release version, HTTPS backend, public client configuration,
+registered upload certificate, scanner classes and final Android bundle.
+No uploads or database writes are performed.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
+import ipaddress
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit
+
+PACKAGE = "com.krishnaailinks.marutiwater"
+LAST_PLAY_CODE = 6
+UPLOAD_CERT_SHA256 = "9ce89764e56ca021fe9d4781624dfccf8106eb72a4d04c423de14d8c98905508"
 
 REPO = Path(__file__).resolve().parent.parent
 PUBSPEC = REPO / "pubspec.yaml"
@@ -57,9 +38,6 @@ APPCONFIG = REPO / "lib" / "core" / "config" / "app_config.dart"
 PROD_CONFIG = REPO / "config" / "prod.json"
 AAB = REPO / "build" / "app" / "outputs" / "bundle" / "prodRelease" / "app-prod-release.aab"
 
-# The +N build number is optional in a Flutter version; when it is absent
-# Flutter defaults versionCode to 1, which Play rejects on any upload after the
-# first. The script tolerates its absence and warns.
 VERSION_RE = re.compile(r"^version:\s*(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?\s*$", re.M)
 APPVER_RE = re.compile(r"appVersion\s*=\s*'([^']+)'")
 
@@ -124,140 +102,120 @@ def write_versions(new: str) -> None:
 
 # ---------------------------------------------------------------- preflight
 
-def find_aapt2() -> Path | None:
-    roots = [os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT")]
-    roots += [
-        Path.home() / "AppData/Local/Android/Sdk",   # Windows
-        Path.home() / "Library/Android/sdk",          # macOS
-        Path.home() / "Android/Sdk",                  # Linux
-    ]
-    for root in roots:
-        if not root:
-            continue
-        bt = Path(root) / "build-tools"
-        if bt.is_dir():
-            for ver in sorted(bt.iterdir(), reverse=True):
-                for name in ("aapt2.exe", "aapt2"):
-                    if (ver / name).exists():
-                        return ver / name
-    return None
+def validate_configuration(cfg: dict) -> str:
+    allowed = {"APP_FLAVOR", "SUPABASE_URL", "SUPABASE_ANON_KEY", "SENTRY_DSN", "SENTRY_RELEASE"}
+    if not isinstance(cfg, dict) or set(cfg) - allowed or not all(isinstance(v, str) for v in cfg.values()):
+        die("Use only the public client settings in config/prod.json.example.")
+    if cfg.get("APP_FLAVOR") != "prod":
+        die("Expected APP_FLAVOR=prod.")
+    url = cfg.get("SUPABASE_URL", "")
+    try:
+        u = urlsplit(url)
+        host = u.hostname or ""
+    except ValueError:
+        die("Invalid mobile API address.")
+    if (u.scheme != "https" or u.netloc != host or u.path or u.query or u.fragment
+            or url != "https://" + host or "." not in host
+            or len(host) > 253 or not host.rsplit(".", 1)[-1].isalpha()
+            or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                   for label in host.split("."))
+            or host.endswith((".example", ".invalid", ".localhost", ".local", ".test", ".example.com"))
+            or host in {"example.com", "api.marutiwatersolution.com"}):
+        die("Use the verified HTTPS origin for the mobile API, without a path or trailing slash.")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        die("Use the mobile API DNS name.")
+    key = cfg.get("SUPABASE_ANON_KEY", "")
+    if not re.fullmatch(r"sb_publishable_[a-zA-Z0-9_-]{20,}", key):
+        # Only classify the public client credential. The server verifies its signature.
+        try:
+            _, payload, signature = key.split(".")
+            info = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+            valid = bool(signature) and info.get("role") == "anon"
+        except (ValueError, TypeError, AttributeError):
+            valid = False
+        if not valid:
+            die("A public publishable or anon client key is required. Never bundle a server credential.")
+    return url
 
 
 def preflight() -> tuple[str, str]:
-    print("preflight")
-
-    if not PROD_CONFIG.is_file():
-        die(f"{PROD_CONFIG.relative_to(REPO)} is missing -- the build would ship "
-            "with no Supabase config. It is git-ignored; restore it first.")
-    cfg = json.loads(PROD_CONFIG.read_text(encoding="utf-8"))
-    url = cfg.get("SUPABASE_URL", "")
-    if cfg.get("APP_FLAVOR") != "prod":
-        die(f"config/prod.json has APP_FLAVOR={cfg.get('APP_FLAVOR')!r}, not 'prod'. "
-            "Env.isFlavorConsistent would send the app to the config-error screen.")
-    print(f"  Supabase project:  {url}")
-    print(f"  anon key:          {'publishable' if cfg.get('SUPABASE_ANON_KEY','').startswith('sb_') else 'legacy JWT'}")
-
-    # The real keystore, not the debug fallback. Mirror the resolution in
-    # android/app/build.gradle.kts: file() relative to android/app, and
-    # rootProject.file() relative to android/.
-    props = REPO / "android" / "key.properties"
-    if not props.is_file():
-        die("android/key.properties is missing. Gradle would sign with DEBUG "
-            "keys and Play would reject the upload. Add it before releasing.")
-    store = None
-    for line in props.read_text(encoding="utf-8").splitlines():
-        if line.strip().startswith("storeFile="):
-            store = line.split("=", 1)[1].strip()
-    if not store:
-        die("android/key.properties has no storeFile=")
-    candidates = [REPO / "android" / "app" / store, REPO / "android" / store]
-    if not any(c.exists() for c in candidates):
-        die(f"keystore '{store}' not found next to the app or under android/. "
-            "Gradle would fall back to DEBUG signing. Put the keystore in place.")
-    print(f"  signing keystore:  {store} (present)")
-
     pub, app, has_build = read_versions()
-    if pub != app:
-        die(f"version mismatch: pubspec.yaml {pub} vs AppConfig.appVersion {app}. "
-            "Run with --bump, or set them equal, so Sentry files crashes under "
-            "the shipped version.")
-    print(f"  version:           {pub}")
-    if not has_build:
-        print("  WARNING: no +build number, so Android versionCode defaults to 1. "
-              "Play accepts versionCode 1 only once; run --bump build to add one "
-              "before any later upload.")
+    if pub != app or not has_build or int(pub.split("+")[1]) <= LAST_PLAY_CODE:
+        die("Set the same Android version and a new build number in pubspec.yaml and AppConfig.")
+    if not PROD_CONFIG.is_file():
+        die("Missing config/prod.json. Restore the verified mobile backend configuration locally.")
+    url = validate_configuration(json.loads(PROD_CONFIG.read_text(encoding="utf-8")))
+    for f in ("dev.json", "local-dev.json"):
+        dev = REPO / "config" / f
+        if dev.exists() and json.loads(dev.read_text(encoding="utf-8")).get("SUPABASE_URL", "").rstrip("/") == url:
+            die("Development and production must not write to the same database.")
+    props = REPO / "android/key.properties"
+    if not props.is_file():
+        die("Missing local android/key.properties for the Play upload key.")
+    data = dict(line.split("=", 1) for line in props.read_text(encoding="utf-8").splitlines()
+                if "=" in line and not line.lstrip().startswith("#"))
+    if not all(data.get(k, "").strip() for k in ("storeFile", "keyAlias", "storePassword", "keyPassword")):
+        die("Incomplete signing configuration.")
+    store = data["storeFile"].strip()
+    if not any((d / store).is_file() for d in (REPO / "android/app", REPO / "android")):
+        die("The registered upload keystore could not be located.")
+    if not shutil.which("jarsigner") or not shutil.which("keytool"):
+        die("Add the JDK bin directory to PATH.")
+    print(f"Preflight passed for {PACKAGE} {pub}, mobile backend {url}.")
     return pub, url
 
 
-# ---------------------------------------------------------------- verify
-
-def verify_bundle(expected_version: str, expected_url: str) -> bool:
-    if not AAB.is_file():
-        die(f"expected a bundle at {AAB.relative_to(REPO)} but it is not there")
-    print(f"\nverifying {AAB.relative_to(REPO)}  ({AAB.stat().st_size/1024/1024:.1f} MB)")
-
-    aapt2 = find_aapt2()
-    with tempfile.TemporaryDirectory() as tmp:
-        with zipfile.ZipFile(AAB) as z:
-            want = ["base/manifest/AndroidManifest.xml", "base/lib/arm64-v8a/libapp.so"]
-            names = set(z.namelist())
-            for w in want:
-                if w in names:
-                    z.extract(w, tmp)
-        manifest = Path(tmp) / "base/manifest/AndroidManifest.xml"
-        libapp = Path(tmp) / "base/lib/arm64-v8a/libapp.so"
-
-        ok = True
-
-        # Supabase URL compiled into the Dart snapshot.
-        if libapp.exists():
-            urls = sorted(set(re.findall(rb"https://[a-z0-9]+\.supabase\.co",
-                                         libapp.read_bytes())))
-            urls = [u.decode() for u in urls]
-            if urls == [expected_url]:
-                print(f"  supabase URL:   {expected_url}  OK")
-            else:
-                print(f"  supabase URL:   FAIL -- found {urls or 'none'}, "
-                      f"expected {expected_url}")
-                ok = False
-        else:
-            print("  supabase URL:   skipped (no arm64 libapp.so in bundle)")
-
-        # Version + permissions from the protobuf manifest.
-        if manifest.exists():
-            raw = manifest.read_bytes()
-            # The versionName is stored as a length-prefixed string right after
-            # the "versionName" attribute key; match the whole X.Y.Z+N value
-            # rather than reaching across the prefix bytes, which a greedy skip
-            # would clip the leading digit off.
-            vn = re.search(rb"versionName[^0-9]{0,8}(\d+\.\d+\.\d+\+\d+)", raw)
-            name = vn.group(1).decode() if vn else "?"
-            if name == expected_version:
-                print(f"  versionName:    {name}  OK")
-            else:
-                print(f"  versionName:    FAIL -- bundle says {name}, "
-                      f"expected {expected_version}")
-                ok = False
-
-            perms = sorted(set(re.findall(rb"android\.permission\.[A-Z_]+", raw)))
-            perms = [p.decode().rsplit(".", 1)[1] for p in perms]
-            app_perms = [p for p in perms if p in
-                         ("CAMERA", "INTERNET", "ACCESS_NETWORK_STATE")]
-            media = [p for p in perms if "MEDIA" in p or "EXTERNAL_STORAGE" in p]
-            print(f"  permissions:    {', '.join(app_perms)}")
-            if media:
-                print(f"  media perms:    WARNING -- {', '.join(media)} present; "
-                      "Play will demand a Photo/Video declaration")
-        else:
-            print("  version/perms:  skipped (no manifest extracted)")
-
-        if not aapt2:
-            print("  (aapt2 not found; used a direct scan of the bundle instead)")
-
-    return ok
+def matches_manifest(raw: bytes, version: str) -> bool:
+    """Check exact short UTF-8 fields in the AAPT2 protobuf manifest."""
+    code = version.partition("+")[2]
+    if not code.isdigit():
+        return False
+    for key, value in (("package", PACKAGE), ("versionName", version), ("versionCode", code)):
+        name, data = key.encode(), value.encode()
+        if len(data) > 127:
+            return False
+        field = bytes((0x12, len(name))) + name + bytes((0x1a, len(data))) + data
+        if field not in raw:
+            return False
+    return True
 
 
-# ---------------------------------------------------------------- main
+def verify_bundle(expected_version: str, expected_url: str, bundle=None) -> bool:
+    path = Path(bundle) if bundle else AAB
+    if not path.is_file():
+        die("Production Android bundle is missing.")
+    with zipfile.ZipFile(path) as z:
+        if z.testzip() is not None:
+            die("Bundle checksum failed.")
+        raw = z.read("base/manifest/AndroidManifest.xml")
+        if not matches_manifest(raw, expected_version):
+            die("Unexpected Android package or version.")
+        if re.search(rb"android\.permission\.(?:READ_MEDIA_|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE)", raw):
+            die("Unexpected broad media permissions.")
+        for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
+            data = z.read(f"base/lib/{abi}/libapp.so")
+            if expected_url.encode() not in data:
+                die(f"Unexpected backend for {abi}.")
+        if any(n.endswith((".p12", ".jks", ".keystore", ".env", "key.properties")) for n in z.namelist()):
+            die("A private configuration file was bundled.")
+    verify = subprocess.run(["jarsigner", "-J-Duser.language=en", "-verify", str(path)],
+                            capture_output=True, text=True)
+    if (verify.returncode or "jar verified." not in verify.stdout.lower()
+            or "unsigned entries" in verify.stdout.lower()):
+        die("The upload signature is missing, invalid or incomplete.")
+    cert = subprocess.check_output(["keytool", "-printcert", "-rfc", "-jarfile", str(path)])
+    pems = re.findall(rb"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", cert, re.S)
+    if not pems or hashlib.sha256(base64.b64decode(pems[0])).hexdigest() != UPLOAD_CERT_SHA256:
+        die("The bundle signer differs from the registered Play upload certificate.")
+    if run([sys.executable, str(REPO / "scripts/check_scanner_apk.py"), str(path)]).returncode:
+        die("The packaged scanner failed verification.")
+    print(f"Verified upload signature, app identity, native libraries and endpoint for {expected_version}.")
+    return True
+
 
 def main() -> int:
     p = argparse.ArgumentParser(
@@ -296,10 +254,10 @@ def main() -> int:
     print("\nbuilding")
     if not args.no_clean:
         run(flutter(["clean"]))
-    if run(flutter(["pub", "get"])).returncode != 0:
+    if run(flutter(["pub", "get", "--enforce-lockfile"])).returncode != 0:
         die("flutter pub get failed")
 
-    build = run(flutter(["build", "appbundle",
+    build = run(flutter(["build", "appbundle", "--release", "--no-pub",
                          "--flavor", "prod",
                          "--dart-define-from-file=config/prod.json"]),
                 capture_output=True, text=True)
@@ -308,18 +266,13 @@ def main() -> int:
         sys.stderr.write(build.stderr[-2000:] if build.stderr else "")
         die("flutter build failed")
 
-    # Gradle's silent debug-key fallback prints this and keeps going.
-    if "cannot be published" in (build.stdout + build.stderr):
-        die("Gradle signed with DEBUG keys (keystore was not found at build "
-            "time). The bundle is not publishable. Fix android/key.properties.")
-
     if not verify_bundle(manifest_version, url):
         die("the built bundle failed verification -- do NOT upload it")
 
     print(f"\nrelease {version} ready:")
     print(f"  {AAB}")
     print("\nnext:")
-    print("  1. Play Console > Production (or Internal testing) > Create new release")
+    print("  1. Play Console > Internal testing > Create new release")
     print("  2. Upload the .aab above")
     print("  3. Reviewers need working credentials under")
     print("     Policy > App content > App access (the app cannot be used signed out)")

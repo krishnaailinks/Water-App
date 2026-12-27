@@ -35,6 +35,7 @@ mixin _$Product {
   String? get description => throw _privateConstructorUsedError;
   String? get capacity => throw _privateConstructorUsedError;
   double? get mrp => throw _privateConstructorUsedError;
+  double? get customerPrice => throw _privateConstructorUsedError;
   int? get warrantyMonths => throw _privateConstructorUsedError;
   int? get stockQuantity => throw _privateConstructorUsedError;
   String? get createdBy => throw _privateConstructorUsedError;
@@ -69,6 +70,7 @@ abstract class $ProductCopyWith<$Res> {
       String? description,
       String? capacity,
       double? mrp,
+      double? customerPrice,
       int? warrantyMonths,
       int? stockQuantity,
       String? createdBy});
@@ -104,6 +106,7 @@ class _$ProductCopyWithImpl<$Res, $Val extends Product>
     Object? description = freezed,
     Object? capacity = freezed,
     Object? mrp = freezed,
+    Object? customerPrice = freezed,
     Object? warrantyMonths = freezed,
     Object? stockQuantity = freezed,
     Object? createdBy = freezed,
@@ -169,6 +172,10 @@ class _$ProductCopyWithImpl<$Res, $Val extends Product>
           ? _value.mrp
           : mrp // ignore: cast_nullable_to_non_nullable
               as double?,
+      customerPrice: freezed == customerPrice
+          ? _value.customerPrice
+          : customerPrice // ignore: cast_nullable_to_non_nullable
+              as double?,
       warrantyMonths: freezed == warrantyMonths
           ? _value.warrantyMonths
           : warrantyMonths // ignore: cast_nullable_to_non_nullable
@@ -208,6 +215,7 @@ abstract class _$$ProductImplCopyWith<$Res> implements $ProductCopyWith<$Res> {
       String? description,
       String? capacity,
       double? mrp,
+      double? customerPrice,
       int? warrantyMonths,
       int? stockQuantity,
       String? createdBy});
@@ -241,6 +249,7 @@ class __$$ProductImplCopyWithImpl<$Res>
     Object? description = freezed,
     Object? capacity = freezed,
     Object? mrp = freezed,
+    Object? customerPrice = freezed,
     Object? warrantyMonths = freezed,
     Object? stockQuantity = freezed,
     Object? createdBy = freezed,
@@ -306,6 +315,10 @@ class __$$ProductImplCopyWithImpl<$Res>
           ? _value.mrp
           : mrp // ignore: cast_nullable_to_non_nullable
               as double?,
+      customerPrice: freezed == customerPrice
+          ? _value.customerPrice
+          : customerPrice // ignore: cast_nullable_to_non_nullable
+              as double?,
       warrantyMonths: freezed == warrantyMonths
           ? _value.warrantyMonths
           : warrantyMonths // ignore: cast_nullable_to_non_nullable
@@ -341,6 +354,7 @@ class _$ProductImpl extends _Product {
       this.description,
       this.capacity,
       this.mrp,
+      this.customerPrice,
       this.warrantyMonths,
       this.stockQuantity,
       this.createdBy})
@@ -392,6 +406,8 @@ class _$ProductImpl extends _Product {
   @override
   final double? mrp;
   @override
+  final double? customerPrice;
+  @override
   final int? warrantyMonths;
   @override
   final int? stockQuantity;
@@ -400,7 +416,7 @@ class _$ProductImpl extends _Product {
 
   @override
   String toString() {
-    return 'Product(id: $id, productCode: $productCode, name: $name, category: $category, wholesalePrice: $wholesalePrice, retailPrice: $retailPrice, inStock: $inStock, isActive: $isActive, createdAt: $createdAt, updatedAt: $updatedAt, specifications: $specifications, modelNumber: $modelNumber, description: $description, capacity: $capacity, mrp: $mrp, warrantyMonths: $warrantyMonths, stockQuantity: $stockQuantity, createdBy: $createdBy)';
+    return 'Product(id: $id, productCode: $productCode, name: $name, category: $category, wholesalePrice: $wholesalePrice, retailPrice: $retailPrice, inStock: $inStock, isActive: $isActive, createdAt: $createdAt, updatedAt: $updatedAt, specifications: $specifications, modelNumber: $modelNumber, description: $description, capacity: $capacity, mrp: $mrp, customerPrice: $customerPrice, warrantyMonths: $warrantyMonths, stockQuantity: $stockQuantity, createdBy: $createdBy)';
   }
 
   @override
@@ -434,6 +450,8 @@ class _$ProductImpl extends _Product {
             (identical(other.capacity, capacity) ||
                 other.capacity == capacity) &&
             (identical(other.mrp, mrp) || other.mrp == mrp) &&
+            (identical(other.customerPrice, customerPrice) ||
+                other.customerPrice == customerPrice) &&
             (identical(other.warrantyMonths, warrantyMonths) ||
                 other.warrantyMonths == warrantyMonths) &&
             (identical(other.stockQuantity, stockQuantity) ||
@@ -444,26 +462,28 @@ class _$ProductImpl extends _Product {
 
   @JsonKey(includeFromJson: false, includeToJson: false)
   @override
-  int get hashCode => Object.hash(
-      runtimeType,
-      id,
-      productCode,
-      name,
-      category,
-      wholesalePrice,
-      retailPrice,
-      inStock,
-      isActive,
-      createdAt,
-      updatedAt,
-      const DeepCollectionEquality().hash(_specifications),
-      modelNumber,
-      description,
-      capacity,
-      mrp,
-      warrantyMonths,
-      stockQuantity,
-      createdBy);
+  int get hashCode => Object.hashAll([
+        runtimeType,
+        id,
+        productCode,
+        name,
+        category,
+        wholesalePrice,
+        retailPrice,
+        inStock,
+        isActive,
+        createdAt,
+        updatedAt,
+        const DeepCollectionEquality().hash(_specifications),
+        modelNumber,
+        description,
+        capacity,
+        mrp,
+        customerPrice,
+        warrantyMonths,
+        stockQuantity,
+        createdBy
+      ]);
 
   /// Create a copy of Product
   /// with the given fields replaced by the non-null parameter values.
@@ -498,6 +518,7 @@ abstract class _Product extends Product {
       final String? description,
       final String? capacity,
       final double? mrp,
+      final double? customerPrice,
       final int? warrantyMonths,
       final int? stockQuantity,
       final String? createdBy}) = _$ProductImpl;
@@ -535,6 +556,8 @@ abstract class _Product extends Product {
   String? get capacity;
   @override
   double? get mrp;
+  @override
+  double? get customerPrice;
   @override
   int? get warrantyMonths;
   @override

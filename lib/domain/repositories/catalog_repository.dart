@@ -12,9 +12,8 @@ import '../models/catalog_product.dart';
 abstract interface class CatalogRepository {
   /// Loads the whole catalogue the caller is entitled to see.
   ///
-  /// Unpaged on purpose. The catalogue is a few hundred rows at most, it has
-  /// to be cached whole for offline use, and a dealer on 2G is better served
-  /// by one request they can wait out than by twenty they cannot.
+  /// Returns all pages together so the offline cache never stores a partial
+  /// response when a later request fails.
   Future<Result<List<CatalogProduct>>> fetchCatalogue();
 
   /// Looks up one product by its permanent code, for the scanner.

@@ -36,8 +36,7 @@ class SavedScreen extends ConsumerStatefulWidget {
   /// Creates the saved tab for one dealer role.
   const SavedScreen({required this.experience, super.key});
 
-  /// What separates this role's shortlist from the other's: the word above each
-  /// price, the route a row opens, and the wording of the exported quotation.
+  /// Supplies the product route and the terms of the exported quotation.
   final DealerExperience experience;
 
   @override
@@ -250,7 +249,6 @@ class _SavedScreenState extends ConsumerState<SavedScreen> {
         final product = visible[index - 1];
         return _SavedRow(
           product: product,
-          priceLabel: widget.experience.priceLabel(l10n),
           onOpen: () => context.push(
             widget.experience.productRoute(product.productCode),
           ),
@@ -264,13 +262,11 @@ class _SavedScreenState extends ConsumerState<SavedScreen> {
 class _SavedRow extends StatelessWidget {
   const _SavedRow({
     required this.product,
-    required this.priceLabel,
     required this.onOpen,
     required this.onRemove,
   });
 
   final CatalogProduct product;
-  final String priceLabel;
   final VoidCallback onOpen;
   final VoidCallback onRemove;
 
@@ -335,7 +331,9 @@ class _SavedRow extends StatelessWidget {
                   fit: BoxFit.scaleDown,
                   alignment: AlignmentDirectional.centerStart,
                   child: Text(
-                    AppFormat.rupees(product.price),
+                    product.hasCustomerPrice
+                        ? AppFormat.rupees(product.price)
+                        : l10n.askForPrice,
                     maxLines: 1,
                     style: context.textTheme.titleMedium?.copyWith(
                       color: AppColors.ink,

@@ -68,7 +68,7 @@ final productQrLabelsProvider =
   final res = await repo.fetchQrLabels(productId);
   return res.fold(
     onSuccess: (labels) => labels,
-    onFailure: (_) => <String>[],
+    onFailure: (failure) => throw failure,
   );
 });
 
@@ -94,7 +94,7 @@ class _PrintLabelsPageState extends ConsumerState<PrintLabelsPage> {
     };
   }
 
-  Future<void> _printNewLabels(Product product, int availableCount) async {
+  Future<void> _printNewLabels(Product product, int availableCount, int first) async {
     if (_isPrinting) return;
     if (availableCount <= 0) {
       AppSnackbar.error(context, 'No new labels available to print.');
@@ -106,7 +106,7 @@ class _PrintLabelsPageState extends ConsumerState<PrintLabelsPage> {
       // 1. Allocate and persist new QR labels in database
       final allocResult = await ref
           .read(productRepositoryProvider)
-          .allocateQrLabels(product.id, availableCount);
+          .ensureLabelRange(product.id, first, availableCount);
 
       final serials = allocResult.fold(
         onSuccess: (list) => list,
@@ -247,23 +247,30 @@ class _PrintLabelsPageState extends ConsumerState<PrintLabelsPage> {
     _selectedProductId = selectedProduct.id;
 
     final labelsAsync = ref.watch(productQrLabelsProvider(selectedProduct.id));
-    final existingLabels = labelsAsync.valueOrNull ?? <String>[];
+    if (labelsAsync.isLoading) return const Center(child: CircularProgressIndicator());
+    if (labelsAsync.hasError) {
+      final error = labelsAsync.error!;
+      return AppErrorState(
+        failure: error is AppFailure ? error : UnexpectedFailure(cause: error),
+        onRetry: () => ref.invalidate(productQrLabelsProvider(selectedProduct.id)),
+      );
+    }
+    final existingLabels = labelsAsync.requireValue;
     final existingLabelsCount = existingLabels.length;
 
     final stock = selectedProduct.stockQuantity ?? (selectedProduct.inStock ? 1 : 0);
-    final newLabelsAvailable = (stock - existingLabelsCount).clamp(0, stock);
+    final tracker = selectedProduct.specifications['_label_tracker'];
+    final capacity = tracker is Map ? (tracker['total_capacity'] as num?)?.toInt() ?? 0 : 0;
+    final total = capacity > stock ? capacity : stock;
+    final newLabelsAvailable = (total - existingLabelsCount).clamp(0, 500);
 
     final prefix = selectedProduct.productCode;
-    final newLabelsPreview = <String>[];
-    for (var i = 1; i <= newLabelsAvailable; i++) {
-      newLabelsPreview.add('$prefix-${(existingLabelsCount + i).toString().padLeft(3, '0')}');
-    }
-
-    final newPreviewText = newLabelsPreview.isEmpty
+    String preview(int n) => '$prefix-${n.toString().padLeft(3, '0')}';
+    final newPreviewText = newLabelsAvailable == 0
         ? 'No new labels available'
-        : (newLabelsPreview.length == 1
-            ? newLabelsPreview.first
-            : '${newLabelsPreview.first}\n→\n${newLabelsPreview.last}');
+        : (newLabelsAvailable == 1
+            ? preview(existingLabelsCount + 1)
+            : '${preview(existingLabelsCount + 1)}\n→\n${preview(existingLabelsCount + newLabelsAvailable)}');
 
     final allPreviewText = existingLabels.isEmpty
         ? 'None'
@@ -636,7 +643,7 @@ class _PrintLabelsPageState extends ConsumerState<PrintLabelsPage> {
               label: 'Print New Labels ($newAvailable)',
               icon: Icons.print_rounded,
               isLoading: _isPrinting,
-              onPressed: _isPrinting ? null : () => _printNewLabels(product, newAvailable),
+              onPressed: _isPrinting ? null : () => _printNewLabels(product, newAvailable, existingCount + 1),
             ),
           ] else ...<Widget>[
             Container(

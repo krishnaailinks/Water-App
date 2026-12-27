@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../../core/errors/app_failure.dart';
+import '../../../../core/utils/product_code.dart';
 import '../../../../data/repositories/supabase_product_image_repository.dart';
 import '../../../../data/repositories/supabase_product_repository.dart';
 import '../../../../domain/enums/product_category.dart';
@@ -11,6 +12,7 @@ import '../../../../domain/models/price_validation.dart';
 import '../../../../domain/models/product.dart';
 import '../../../../domain/models/product_draft.dart';
 import '../../../../domain/models/product_image.dart';
+import '../../../../domain/models/product_specifications.dart';
 import '../../labels/domain/product_label_tracker.dart';
 
 part 'product_form_controller.g.dart';
@@ -58,7 +60,7 @@ class ProductFormController extends _$ProductFormController {
             ),
           )
           .toList(),
-      onFailure: (_) => <DraftImage>[],
+      onFailure: (failure) => throw failure,
     );
 
     _initial = ProductDraft.fromProduct(
@@ -90,13 +92,19 @@ class ProductFormController extends _$ProductFormController {
     wholesale: _draft.wholesalePrice,
     retail: _draft.retailPrice,
     mrp: _draft.mrp,
+    customer: _draft.customerPrice,
   );
 
   /// Whether the draft is complete enough to submit.
   bool get canSubmit =>
       _draft.name.trim().isNotEmpty &&
       _draft.category != null &&
-      _draft.customCode.trim().isNotEmpty &&
+      (_draft.customCode.trim().isEmpty && !_draft.isEditing ||
+       _draft.customCode == _initial.productCode ||
+       ProductCode.isValid(_draft.customCode)) &&
+      (_draft.stockQuantityValue ?? -1) >= 0 &&
+      _draft.stockQuantityValue! <= 2147483647 &&
+      !_draft.images.any((i) => i.failureMessage != null || i.storagePath.isEmpty) &&
       priceValidation.isValid &&
       !_draft.hasUploadsInFlight;
 
@@ -132,6 +140,10 @@ class ProductFormController extends _$ProductFormController {
 
   /// Replaces the printed maximum retail price.
   void setMrp(String value) => _update(_draft.copyWith(mrp: value));
+
+  /// A blank price uses the printed MRP for all customers.
+  void setCustomerPrice(String value) =>
+      _update(_draft.copyWith(customerPrice: value));
 
   /// Replaces the wholesale price.
   void setWholesalePrice(String value) =>
@@ -217,6 +229,36 @@ class ProductFormController extends _$ProductFormController {
     await _upload(id, file);
   }
 
+  // Keep the old tile until its replacement finishes, even at the image limit.
+  Future<bool> replaceImage(String id, File file) async {
+    final old = _draft.images.where((i) => i.id == id).firstOrNull;
+    if (old == null || old.isUploading) return false;
+    final repository = ref.read(productImageRepositoryProvider);
+    final link = ref.keepAlive();
+    try {
+      _replaceImage(id, (i) => i.copyWith(uploadProgress: 0, failureMessage: null));
+      final result = await repository.uploadTemporary(file,
+          sessionId: _sessionId, onProgress: (v) => _setImageProgress(id, min(v, .99)));
+      final path = result.valueOrNull;
+      if (path == null) {
+        _replaceImage(id, (current) => old.copyWith(isPrimary: current.isPrimary));
+        return false;
+      }
+      if (!_draft.images.any((i) => i.id == id)) {
+        await repository.discardTemporary([path]);
+        return false;
+      }
+      _replaceImage(id, (current) => DraftImage(id: id, storagePath: path,
+          localPath: file.path, isPrimary: current.isPrimary, isTemporary: true));
+      if (old.isTemporary && old.storagePath.isNotEmpty && old.storagePath != path) {
+        await repository.discardTemporary([old.storagePath]);
+      }
+      return true;
+    } finally {
+      link.close();
+    }
+  }
+
   /// Retries an upload that failed, reusing the file already on the device.
   ///
   /// The picked file is still on disk, so a dropped connection costs the owner
@@ -235,14 +277,30 @@ class ProductFormController extends _$ProductFormController {
   }
 
   Future<void> _upload(String id, File file) async {
+    final link = ref.keepAlive();
+    try {
+      await _completeUpload(id, file);
+    } finally {
+      link.close();
+    }
+  }
+
+  Future<void> _completeUpload(String id, File file) async {
     final result = await ref
         .read(productImageRepositoryProvider)
         .uploadTemporary(
           file,
           sessionId: _sessionId,
-          onProgress: (double progress) => _setImageProgress(id, progress),
+          onProgress: (double progress) => _setImageProgress(id, min(progress, .99)),
         );
 
+    if (!_draft.images.any((i) => i.id == id)) {
+      final path = result.valueOrNull;
+      if (path != null) {
+        await ref.read(productImageRepositoryProvider).discardTemporary([path]);
+      }
+      return;
+    }
     result.fold(
       onSuccess: (path) => _replaceImage(
         id,
@@ -305,21 +363,17 @@ class ProductFormController extends _$ProductFormController {
   /// Returns a failure instead of throwing so the form can stay populated: an
   /// owner who has typed a long specification list must never lose it because
   /// the network dropped.
-  Future<({Product? product, AppFailure? failure})> save() async {
+  Future<({Product? product, AppFailure? failure})>? _saving;
+  Future<({Product? product, AppFailure? failure})> save() =>
+      _saving ??= _save().whenComplete(() => _saving = null);
+
+  Future<({Product? product, AppFailure? failure})> _save() async {
+    if (!canSubmit) return (product: null, failure: const ServerFailure());
     var draft = _draft;
     final repository = ref.read(productRepositoryProvider);
 
-    if (!draft.isEditing) {
-      final initialStock = draft.stockQuantityValue ?? (draft.inStock ? 1 : 0);
-      final tracker = ProductLabelTracker.forNewProduct(
-        productId: '',
-        productCode: draft.isManualCode ? draft.customCode : '',
-        initialStock: initialStock,
-      );
-      final extra = Map<String, dynamic>.from(draft.extraMetadata);
-      extra['_label_tracker'] = tracker.toJson();
-      draft = draft.copyWith(extraMetadata: extra);
-    } else {
+    // A new tracker needs the actual server-assigned ID and product code.
+    if (draft.isEditing) {
       final prevStock = _initial.stockQuantityValue ?? (_initial.inStock ? 1 : 0);
       final newStock = draft.stockQuantityValue ?? (draft.inStock ? 1 : 0);
       final extra = Map<String, dynamic>.from(draft.extraMetadata);
@@ -359,7 +413,7 @@ class ProductFormController extends _$ProductFormController {
     }
 
     final saved = draft.isEditing
-        ? await repository.update(draft)
+        ? await repository.update(draft, expectedStock: _initial.stockQuantityValue)
         : await repository.create(draft);
 
     final failure = saved.failureOrNull;
@@ -369,28 +423,31 @@ class ProductFormController extends _$ProductFormController {
 
     final product = saved.valueOrNull!;
 
-    final commit = await ref
-        .read(productImageRepositoryProvider)
-        .commitDraftImages(
-          product.id,
-          draft.images
-              .where((DraftImage image) => image.storagePath.isNotEmpty)
-              .map(
-                (DraftImage image) => (
-                  storagePath: image.storagePath,
-                  isPrimary: image.isPrimary,
-                  isTemporary: image.isTemporary,
-                ),
-              )
-              .toList(),
-        );
-
-    final commitFailure = commit.failureOrNull;
-    if (commitFailure != null) {
-      return (product: product, failure: commitFailure);
+    // Persist the returned id before committing photos. If storage fails,
+    // pressing Save again updates this same product instead of inserting twice.
+    final before = _initial.images;
+    _initial = ProductDraft.fromProduct(product, before, _entriesFrom(product.specifications));
+    _update(_initial.copyWith(images: draft.images));
+    if (before.length != draft.images.length ||
+        before.indexed.any((pair) => pair.$2 != draft.images[pair.$1])) {
+      final images = [...draft.images];
+      if (images.isNotEmpty && !images.any((i) => i.isPrimary)) {
+        images[0] = images[0].copyWith(isPrimary: true);
+      }
+      final commit = await ref.read(productImageRepositoryProvider).commitDraftImages(
+        product.id, [for (final i in images)
+          (storagePath: i.storagePath, isPrimary: i.isPrimary, isTemporary: i.isTemporary)],
+      );
+      if (commit.failureOrNull != null) {
+        return (product: product, failure: commit.failureOrNull);
+      }
+      _initial = _initial.copyWith(images: [
+        for (final i in images) i.copyWith(
+            storagePath: i.isTemporary ? 'products/${product.id}/${i.storagePath.split('/').last}' : i.storagePath,
+            isTemporary: false, localPath: null)
+      ]);
+      _update(_initial);
     }
-
-    _initial = draft;
     return (product: product, failure: null);
   }
 
@@ -433,7 +490,7 @@ class ProductFormController extends _$ProductFormController {
 
   static List<SpecificationEntry> _entriesFrom(Map<String, dynamic> map) => map
       .entries
-      .where((MapEntry<String, dynamic> entry) => !entry.key.startsWith('_'))
+      .where((entry) => !isSpecificationMetadata(entry.key))
       .map(
         (MapEntry<String, dynamic> entry) => SpecificationEntry(
           id: '${entry.key}-${entry.value}',

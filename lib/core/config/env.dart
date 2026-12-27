@@ -30,6 +30,7 @@ abstract final class Env {
   /// with no flavour, so an unflavoured build is not treated as a mismatch.
   static bool get isFlavorConsistent =>
       appFlavor == null || appFlavor == flavor;
+
   /// Supabase project URL, for example `https://abcdefgh.supabase.co`.
   static const String supabaseUrl = String.fromEnvironment('SUPABASE_URL');
 
@@ -52,9 +53,22 @@ abstract final class Env {
     defaultValue: 'com.krishnaailinks.marutiwater',
   );
 
-  /// Whether the Supabase credentials needed to start the app are present.
-  static bool get isConfigured =>
-      supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty;
+  /// A self-hosted mobile gateway uses its own HTTPS origin.
+  static bool get isConfigured {
+    final endpoint = Uri.tryParse(supabaseUrl);
+    return endpoint != null &&
+        endpoint.host.isNotEmpty &&
+        endpoint.userInfo.isEmpty &&
+        !endpoint.hasQuery &&
+        !endpoint.hasFragment &&
+        (endpoint.scheme == 'https' ||
+            (flavor == 'dev' &&
+                endpoint.scheme == 'http' &&
+                const ['localhost', '127.0.0.1', '10.0.2.2']
+                    .contains(endpoint.host))) &&
+        supabaseAnonKey.isNotEmpty &&
+        !supabaseAnonKey.startsWith('sb_secret_');
+  }
 
   /// Human-readable explanation of what is missing, for the startup guard.
   static String get missingDescription {
@@ -62,7 +76,9 @@ abstract final class Env {
       if (supabaseUrl.isEmpty) 'SUPABASE_URL',
       if (supabaseAnonKey.isEmpty) 'SUPABASE_ANON_KEY',
     ];
-    return missing.join(', ');
+    return missing.isEmpty
+        ? 'a valid mobile API configuration'
+        : missing.join(', ');
   }
 
   /// Human-readable explanation of a flavour mismatch, for the startup guard.

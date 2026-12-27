@@ -29,14 +29,17 @@ abstract final class AppColors {
   /// Hairline borders and dividers.
   static const Color border = Color(0xFFE3E8EF);
 
+  /// Interactive boundaries need more contrast than card dividers.
+  static const Color controlBorder = Color(0xFF7A899E);
+
   /// Approved states and positive confirmations.
-  static const Color success = Color(0xFF0E9F6E);
+  static const Color success = Color(0xFF087552);
 
   /// Pending states and non-blocking cautions.
-  static const Color warning = Color(0xFFD97706);
+  static const Color warning = Color(0xFF945006);
 
   /// Rejected states, destructive actions and validation errors.
-  static const Color danger = Color(0xFFDC2626);
+  static const Color danger = Color(0xFFBF242D);
 
   /// Disabled control fill.
   static const Color disabledFill = Color(0xFFEDF1F6);

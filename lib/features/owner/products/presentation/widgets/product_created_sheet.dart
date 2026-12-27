@@ -22,6 +22,45 @@ import 'barcode_block.dart';
 
 enum _PrintMode { newLabels, allLabels, custom }
 
+// Keep label PDFs bounded on phones, including when stock covers many batches.
+const _batchLimit = 500;
+
+final productLabelOutputProvider = Provider((ref) {
+  final business = ref.watch(businessSettingsControllerProvider).valueOrNull ??
+      const BusinessSettings(businessName: 'Maruti Water Solution');
+  return ProductLabelOutput(business);
+});
+
+/// Builds the selected batch and returns the native print or share result.
+class ProductLabelOutput {
+  const ProductLabelOutput(this._business);
+  final BusinessSettings _business;
+
+  Future<Uint8List> _pdf(LabelJobItem item) => LabelPdfBuilder.build(
+        items: [item],
+        spec: LabelSheets.newProductDefault,
+        business: _business,
+      );
+
+  Future<bool> printLabels(LabelJobItem item) async {
+    final bytes = await _pdf(item);
+    return Printing.layoutPdf(onLayout: (_) async => bytes);
+  }
+
+  Future<ShareResult> shareLabels(LabelJobItem item) async {
+    final bytes = await _pdf(item);
+    return SharePlus.instance.share(ShareParams(
+      files: [
+        XFile.fromData(
+          bytes,
+          name: '${item.product.productCode}.pdf',
+          mimeType: 'application/pdf',
+        ),
+      ],
+    ));
+  }
+}
+
 /// Shown after a product is created or restocked.
 class ProductCreatedSheet extends ConsumerStatefulWidget {
   /// Creates the sheet.
@@ -63,6 +102,7 @@ class _ProductCreatedSheetState extends ConsumerState<ProductCreatedSheet> {
   bool _isBusy = false;
   _PrintMode _mode = _PrintMode.newLabels;
   int _customQuantity = 1;
+  int _reprintOffset = 0;
   late ProductLabelTracker _tracker;
 
   @override
@@ -72,102 +112,67 @@ class _ProductCreatedSheetState extends ConsumerState<ProductCreatedSheet> {
     final totalQty = widget.product.stockQuantity ?? 1;
     final prevQty = widget.previousStock;
     final addedQty = (totalQty - prevQty).clamp(0, totalQty);
-    _customQuantity = addedQty > 0 ? addedQty : (totalQty > 0 ? totalQty : 1);
+    _customQuantity =
+        (addedQty > 0 ? addedQty : totalQty).clamp(1, _batchLimit);
+    if (_tracker.newLabelsAvailable == 0) _mode = _PrintMode.allLabels;
   }
 
-  List<String> _resolveSerialsToPrint() {
-    switch (_mode) {
-      case _PrintMode.newLabels:
-        final available = _tracker.newLabelsAvailable;
-        if (available > 0) {
-          return _tracker.previewNewLabels(available);
-        }
-        return _tracker.getAllLabels();
-      case _PrintMode.allLabels:
-        return _tracker.getAllLabels();
-      case _PrintMode.custom:
-        return _tracker.getCustomLabels(_customQuantity);
-    }
-  }
+  int get _allCount => _tracker.existingLabelsCount;
 
-  Future<Uint8List?> _buildSingleLabelSheet() async {
-    final product = widget.product;
-    final serialsToPrint = _resolveSerialsToPrint();
+  ({int start, int count}) get _batch => switch (_mode) {
+        _PrintMode.newLabels => (
+            start: _tracker.nextSequenceNumber,
+            count: _tracker.newLabelsAvailable.clamp(0, _batchLimit),
+          ),
+        _PrintMode.allLabels => (
+            start: _tracker.startNumber + _reprintOffset,
+            count: (_allCount - _reprintOffset).clamp(0, _batchLimit),
+          ),
+        _PrintMode.custom => (
+            start: _tracker.startNumber,
+            count: _customQuantity
+          ),
+      };
 
-    return LabelPdfBuilder.build(
-      items: <LabelJobItem>[
-        LabelJobItem(
-          product: product,
-          serialNumbers: serialsToPrint,
-        ),
-      ],
-      spec: LabelSheets.newProductDefault,
-      business:
-          ref.read(businessSettingsControllerProvider).valueOrNull ??
-          const BusinessSettings(businessName: 'Maruti Water Solution'),
-    );
-  }
-
-  Future<void> _persistPrintedState() async {
-    try {
-      if (_mode == _PrintMode.newLabels && _tracker.newLabelsAvailable > 0) {
-        final allocation = _tracker.allocateLabels(_tracker.newLabelsAvailable);
-        await ref
-            .read(productRepositoryProvider)
-            .updateLabelSequence(widget.product.id, allocation.tracker.toJson());
-        if (mounted) {
-          setState(() {
-            _tracker = allocation.tracker;
-          });
-        }
-      }
-    } catch (e) {
-      AppLog.warn('Failed to persist label printed state: $e');
-    }
-  }
-
-  Future<void> _print() async {
+  Future<void> _output({required bool share}) async {
+    if (_isBusy) return;
+    final batch = _batch;
+    final isNew = _mode == _PrintMode.newLabels;
     setState(() => _isBusy = true);
     try {
-      final bytes = await _buildSingleLabelSheet();
-      if (bytes == null) {
-        return;
-      }
-      await Printing.layoutPdf(onLayout: (_) async => bytes);
-      await _persistPrintedState();
-    } on Object catch (error, stackTrace) {
-      AppLog.error('Printing product labels failed', error, stackTrace);
-      if (mounted) {
+      // Reserve before output. A cancelled print can reuse exactly this range.
+      final result = await ref
+          .read(productRepositoryProvider)
+          .ensureLabelRange(widget.product.id, batch.start, batch.count);
+      if (!mounted) return;
+      final serials = result.valueOrNull;
+      if (serials == null || serials.length != batch.count) {
         AppSnackbar.error(context, context.l10n.labelsGenerateFailed);
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isBusy = false);
-      }
-    }
-  }
-
-  Future<void> _share() async {
-    setState(() => _isBusy = true);
-    try {
-      final bytes = await _buildSingleLabelSheet();
-      if (bytes == null) {
         return;
       }
-      await SharePlus.instance.share(
-        ShareParams(
-          files: <XFile>[
-            XFile.fromData(
-              bytes,
-              name: '${widget.product.productCode}.pdf',
-              mimeType: 'application/pdf',
-            ),
-          ],
-        ),
-      );
-      await _persistPrintedState();
+      final item =
+          LabelJobItem(product: widget.product, serialNumbers: serials);
+      final output = ref.read(productLabelOutputProvider);
+      final completed = share
+          ? (await output.shareLabels(item)).status == ShareResultStatus.success
+          : await output.printLabels(item);
+      if (!completed || !isNew || !mounted) return;
+
+      final next = _tracker.allocateLabels(batch.count).tracker;
+      final update = await ref
+          .read(productRepositoryProvider)
+          .updateLabelSequence(widget.product.id, next.toJson());
+      if (!mounted) return;
+      if (!update.isSuccess) {
+        AppSnackbar.error(context, context.l10n.errorServerTitle);
+        return;
+      }
+      setState(() {
+        _tracker = next;
+        if (_tracker.newLabelsAvailable == 0) _mode = _PrintMode.allLabels;
+      });
     } on Object catch (error, stackTrace) {
-      AppLog.error('Sharing product labels failed', error, stackTrace);
+      AppLog.error('Product label output failed', error, stackTrace);
       if (mounted) {
         AppSnackbar.error(context, context.l10n.labelsGenerateFailed);
       }
@@ -186,180 +191,219 @@ class _ProductCreatedSheetState extends ConsumerState<ProductCreatedSheet> {
     final addedQty = (totalQty - prevQty).clamp(0, totalQty);
     final isRestock = prevQty > 0 && addedQty > 0;
 
-    final availableNew = _tracker.newLabelsAvailable;
-    final allLabels = _tracker.getAllLabels();
-    final newCount = availableNew > 0 ? availableNew : (addedQty > 0 ? addedQty : totalQty);
-    final allCount = allLabels.length;
+    final newCount = _tracker.newLabelsAvailable;
+    final allCount = _allCount;
+    final batch = _batch;
+    final first = _tracker.formatLabel(batch.start);
+    final serialPreview = batch.count == 1
+        ? first
+        : '$first → ${_tracker.formatLabel(batch.start + batch.count - 1)}';
 
-    final activeSerials = _resolveSerialsToPrint();
-    final serialPreview = activeSerials.isEmpty
-        ? widget.product.productCode
-        : (activeSerials.length == 1
-            ? activeSerials.first
-            : '${activeSerials.first} → ${activeSerials.last}');
-
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(Spacing.x5),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            const Align(
-              child: Icon(
-                Icons.check_circle_rounded,
-                color: AppColors.success,
-                size: 44,
-              ),
-            ),
-            const SizedBox(height: Spacing.x4),
-            Text(
-              isRestock ? 'Product Restocked!' : l10n.createdTitle,
-              textAlign: TextAlign.center,
-              style: context.textTheme.titleLarge?.copyWith(
-                color: AppColors.ink,
-              ),
-            ),
-            const SizedBox(height: Spacing.x2),
-            Text(
-              isRestock
-                  ? 'Added $addedQty new units to stock (Total: $totalQty units).'
-                  : l10n.createdBody,
-              textAlign: TextAlign.center,
-              style: context.textTheme.bodyMedium?.copyWith(
-                color: AppColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: Spacing.x4),
-            Text(
-              'PRINT LABELS',
-              style: context.textTheme.labelSmall?.copyWith(
-                color: AppColors.textSecondary,
-                letterSpacing: 1,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: Spacing.x2),
-            Wrap(
-              spacing: Spacing.x2,
-              runSpacing: Spacing.x2,
+    return PopScope(
+      canPop: !_isBusy,
+      child: AbsorbPointer(
+        absorbing: _isBusy,
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(Spacing.x5),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                ChoiceChip(
-                  label: Text('Print New Labels ($newCount)'),
-                  selected: _mode == _PrintMode.newLabels,
-                  showCheckmark: false,
-                  onSelected: (_) => setState(() => _mode = _PrintMode.newLabels),
+                const Align(
+                  child: Icon(
+                    Icons.check_circle_rounded,
+                    color: AppColors.success,
+                    size: 44,
+                  ),
                 ),
-                ChoiceChip(
-                  label: Text('Print All Labels ($allCount)'),
-                  selected: _mode == _PrintMode.allLabels,
-                  showCheckmark: false,
-                  onSelected: (_) => setState(() => _mode = _PrintMode.allLabels),
+                const SizedBox(height: Spacing.x4),
+                Text(
+                  isRestock ? 'Product Restocked!' : l10n.createdTitle,
+                  textAlign: TextAlign.center,
+                  style: context.textTheme.titleLarge?.copyWith(
+                    color: AppColors.ink,
+                  ),
                 ),
-                ChoiceChip(
-                  label: const Text('Custom Quantity'),
-                  selected: _mode == _PrintMode.custom,
-                  showCheckmark: false,
-                  onSelected: (_) => setState(() => _mode = _PrintMode.custom),
+                const SizedBox(height: Spacing.x2),
+                Text(
+                  isRestock
+                      ? 'Added $addedQty new units to stock (Total: $totalQty units).'
+                      : l10n.createdBody,
+                  textAlign: TextAlign.center,
+                  style: context.textTheme.bodyMedium?.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: Spacing.x4),
+                if (_tracker.totalCapacity > 0) ...[
+                  Text(
+                    'PRINT LABELS',
+                    style: context.textTheme.labelSmall?.copyWith(
+                      color: AppColors.textSecondary,
+                      letterSpacing: 1,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: Spacing.x2),
+                  Wrap(
+                    spacing: Spacing.x2,
+                    runSpacing: Spacing.x2,
+                    children: <Widget>[
+                      ChoiceChip(
+                        label: Text('Print New Labels ($newCount)'),
+                        selected: _mode == _PrintMode.newLabels,
+                        showCheckmark: false,
+                        onSelected: newCount == 0
+                            ? null
+                            : (_) =>
+                                setState(() => _mode = _PrintMode.newLabels),
+                      ),
+                      ChoiceChip(
+                        label: Text('Print All Labels ($allCount)'),
+                        selected: _mode == _PrintMode.allLabels,
+                        showCheckmark: false,
+                        onSelected: allCount == 0
+                            ? null
+                            : (_) =>
+                                setState(() => _mode = _PrintMode.allLabels),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Custom Quantity'),
+                        selected: _mode == _PrintMode.custom,
+                        showCheckmark: false,
+                        onSelected: (_) =>
+                            setState(() => _mode = _PrintMode.custom),
+                      ),
+                    ],
+                  ),
+                  if (_mode == _PrintMode.allLabels && allCount > _batchLimit)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        IconButton(
+                          tooltip: MaterialLocalizations.of(context)
+                              .previousPageTooltip,
+                          icon: const Icon(Icons.chevron_left),
+                          onPressed: _reprintOffset == 0
+                              ? null
+                              : () =>
+                                  setState(() => _reprintOffset -= _batchLimit),
+                        ),
+                        Flexible(
+                            child: Text(
+                                '${_reprintOffset + 1}–${_reprintOffset + batch.count} / $allCount')),
+                        IconButton(
+                          tooltip:
+                              MaterialLocalizations.of(context).nextPageTooltip,
+                          icon: const Icon(Icons.chevron_right),
+                          onPressed: _reprintOffset + batch.count >= allCount
+                              ? null
+                              : () =>
+                                  setState(() => _reprintOffset += _batchLimit),
+                        ),
+                      ],
+                    ),
+                  if (_mode == _PrintMode.custom) ...<Widget>[
+                    const SizedBox(height: Spacing.x3),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        IconButton(
+                          icon: const Icon(Icons.remove_circle_outline),
+                          onPressed: _customQuantity > 1
+                              ? () => setState(() => _customQuantity--)
+                              : null,
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: Spacing.x3),
+                          child: Text(
+                            '$_customQuantity Labels',
+                            style: context.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.add_circle_outline),
+                          onPressed: _customQuantity <
+                                  _tracker.totalCapacity.clamp(0, _batchLimit)
+                              ? () => setState(() => _customQuantity++)
+                              : null,
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: Spacing.x4),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Spacing.x3,
+                      vertical: Spacing.x2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryTint,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        const Icon(
+                          Icons.qr_code_2_rounded,
+                          size: 18,
+                          color: AppColors.primaryDark,
+                        ),
+                        const SizedBox(width: Spacing.x2),
+                        Flexible(
+                          child: Text(
+                            '$serialPreview (${batch.count} labels)',
+                            style: context.textTheme.bodySmall?.copyWith(
+                              color: AppColors.primaryDark,
+                              fontWeight: FontWeight.bold,
+                              fontFamily: 'monospace',
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: Spacing.x4),
+                  BarcodeBlock(productCode: widget.product.productCode),
+                  const SizedBox(height: Spacing.x6),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: AppButton(
+                          label: l10n.actionPrint,
+                          onPressed: () => _output(share: false),
+                          icon: Icons.print_outlined,
+                          isLoading: _isBusy,
+                        ),
+                      ),
+                      const SizedBox(width: Spacing.x3),
+                      Expanded(
+                        child: AppButton(
+                          label: l10n.actionShare,
+                          onPressed: () => _output(share: true),
+                          icon: Icons.ios_share_rounded,
+                          variant: AppButtonVariant.secondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: Spacing.x3),
+                ],
+                AppButton(
+                  label: l10n.actionDone,
+                  onPressed: () => Navigator.of(context).pop(),
+                  variant: AppButtonVariant.text,
                 ),
               ],
             ),
-            if (_mode == _PrintMode.custom) ...<Widget>[
-              const SizedBox(height: Spacing.x3),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  IconButton(
-                    icon: const Icon(Icons.remove_circle_outline),
-                    onPressed: _customQuantity > 1
-                        ? () => setState(() => _customQuantity--)
-                        : null,
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: Spacing.x3),
-                    child: Text(
-                      '$_customQuantity Labels',
-                      style: context.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.add_circle_outline),
-                    onPressed: _customQuantity < 500
-                        ? () => setState(() => _customQuantity++)
-                        : null,
-                  ),
-                ],
-              ),
-            ],
-            const SizedBox(height: Spacing.x4),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Spacing.x3,
-                vertical: Spacing.x2,
-              ),
-              decoration: BoxDecoration(
-                color: AppColors.primaryTint,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  const Icon(
-                    Icons.qr_code_2_rounded,
-                    size: 18,
-                    color: AppColors.primaryDark,
-                  ),
-                  const SizedBox(width: Spacing.x2),
-                  Flexible(
-                    child: Text(
-                      'Series: $serialPreview (${activeSerials.length} labels)',
-                      style: context.textTheme.bodySmall?.copyWith(
-                        color: AppColors.primaryDark,
-                        fontWeight: FontWeight.bold,
-                        fontFamily: 'monospace',
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: Spacing.x4),
-            BarcodeBlock(productCode: widget.product.productCode),
-            const SizedBox(height: Spacing.x6),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: AppButton(
-                    label: l10n.actionPrint,
-                    onPressed: _print,
-                    icon: Icons.print_outlined,
-                    isLoading: _isBusy,
-                  ),
-                ),
-                const SizedBox(width: Spacing.x3),
-                Expanded(
-                  child: AppButton(
-                    label: l10n.actionShare,
-                    onPressed: _share,
-                    icon: Icons.ios_share_rounded,
-                    variant: AppButtonVariant.secondary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: Spacing.x3),
-            AppButton(
-              label: l10n.actionDone,
-              onPressed: () => Navigator.of(context).pop(),
-              variant: AppButtonVariant.text,
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
-

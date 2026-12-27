@@ -1,20 +1,15 @@
+// ignore_for_file: invalid_annotation_target
+
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../enums/product_category.dart';
+import 'product_specifications.dart';
 
 part 'catalog_product.freezed.dart';
 part 'catalog_product.g.dart';
 
-/// A product exactly as a dealer sees it.
-///
-/// This is the shape of `catalog_view`, and it carries ONE price. The view
-/// resolves which one from the caller's role inside the database, so there is
-/// no second price on this object to leak, no filtering step in Dart that
-/// could be bypassed, and no way for a wholesaler build to render a retail
-/// figure it never received.
-///
-/// Contrast with `Product`, which carries both prices and is only ever
-/// populated from an owner query.
+/// Only the shared customer amount belongs in a catalogue snapshot.
+/// Legacy responses used a role-dependent `price`; never deserialize it.
 @freezed
 class CatalogProduct with _$CatalogProduct {
   /// Creates a catalogue entry.
@@ -23,7 +18,7 @@ class CatalogProduct with _$CatalogProduct {
     required String productCode,
     required String name,
     required ProductCategory category,
-    @Default(0.0) double price,
+    @JsonKey(name: 'customer_price') @Default(0.0) double price,
     @Default(true) bool inStock,
     @Default(<String, dynamic>{}) Map<String, dynamic> specifications,
     String? modelNumber,
@@ -40,21 +35,10 @@ class CatalogProduct with _$CatalogProduct {
   factory CatalogProduct.fromJson(Map<String, dynamic> json) =>
       _$CatalogProductFromJson(json);
 
+  /// Missing legacy prices must never be quoted as a zero-rupee product.
+  bool get hasCustomerPrice => price.isFinite && price > 0;
+
   /// Specification rows in a stable order, ready to render as a table.
-  ///
-  /// jsonb has no inherent ordering, so this sorts by key: without it the
-  /// table reshuffles between loads and the dealer cannot find the row they
-  /// were looking at a moment ago.
-  List<MapEntry<String, String>> get specificationRows {
-    final rows = specifications.entries
-        .where((MapEntry<String, dynamic> e) => !e.key.startsWith('_'))
-        .map((MapEntry<String, dynamic> e) => MapEntry<String, String>(
-              e.key,
-              '${e.value}',
-            ))
-        .toList()
-      ..sort((MapEntry<String, String> a, MapEntry<String, String> b) =>
-          a.key.toLowerCase().compareTo(b.key.toLowerCase()));
-    return rows;
-  }
+  List<MapEntry<String, String>> get specificationRows =>
+      visibleSpecificationRows(specifications);
 }

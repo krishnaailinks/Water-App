@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' show ClientException;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/config/env.dart';
 import '../../core/errors/app_failure.dart';
 import '../../core/errors/result.dart';
 import '../../core/utils/app_logger.dart';
@@ -13,6 +15,7 @@ import '../../domain/models/profile.dart';
 import '../../domain/models/sign_up_request.dart';
 import '../../domain/repositories/auth_repository.dart';
 import '../supabase/supabase_providers.dart';
+import 'password_service.dart' show passwordTransportProvider;
 
 part 'supabase_auth_repository.g.dart';
 
@@ -22,33 +25,36 @@ part 'supabase_auth_repository.g.dart';
 /// above this class ever sees an [AuthException] or a [PostgrestException].
 class SupabaseAuthRepository implements AuthRepository {
   /// Creates a repository over an initialised [SupabaseClient].
-  SupabaseAuthRepository(this._client);
+  SupabaseAuthRepository(this._client, {required GoTrueClient signupClient})
+      : _signup = signupClient;
 
   final SupabaseClient _client;
+  // If email confirmation is disabled, Supabase signs in immediately.
+  // Keep that response away from the app's persistent session and router.
+  final GoTrueClient _signup;
 
   @override
   String? get currentUserId => _client.auth.currentSession?.user.id;
 
   @override
   Stream<String?> get userIdChanges => _client.auth.onAuthStateChange.transform(
-    StreamTransformer<AuthState, String?>.fromHandlers(
-      handleData: (AuthState state, EventSink<String?> sink) =>
-          sink.add(state.session?.user.id),
-      handleError:
-          (Object error, StackTrace stackTrace, EventSink<String?> sink) {
-            // A failed token refresh arrives here. Treat it as a sign-out so
-            // the router sends the user to login rather than leaving them on a
-            // screen whose queries will all fail.
+        StreamTransformer<AuthState, String?>.fromHandlers(
+          handleData: (AuthState state, EventSink<String?> sink) =>
+              sink.add(state.session?.user.id),
+          handleError:
+              (Object error, StackTrace stackTrace, EventSink<String?> sink) {
+            // GoTrue emits signedOut after revocation. Stream errors also
+            // include temporary connection failures during refresh. Keep
+            // the SDK's actual session rather than clearing it on signal loss.
             AppLog.warn(
-              'Authentication stream failed; treating session as ended',
+              'Authentication refresh failed',
               error,
               stackTrace,
             );
-            unawaited(_client.auth.signOut());
-            sink.add(null);
+            sink.add(currentUserId);
           },
-    ),
-  );
+        ),
+      );
 
   @override
   Future<Result<void>> signIn({
@@ -69,20 +75,62 @@ class SupabaseAuthRepository implements AuthRepository {
   @override
   Future<Result<void>> signUp(SignUpRequest request) async {
     try {
-      final response = await _client.auth.signUp(
+      final response = await _signup.signUp(
         email: request.email.trim(),
         password: request.password,
         data: request.toUserMetadata(),
       );
 
-      // Registration completes at the login screen. If GoTrue created a session
-      // immediately upon signUp, sign out so the user starts from a fresh login state.
-      if (response.session != null || _client.auth.currentUser != null) {
+      if (response.session != null) {
         try {
-          await _client.auth.signOut();
+          await _signup.signOut(scope: SignOutScope.local);
         } catch (_) {}
+        return const ResultFailure<void>(
+          AuthFailure(AuthFailureReason.confirmationDisabled),
+        );
       }
+      if (response.user == null)
+        return const ResultFailure<void>(ServerFailure());
+      return const Success<void>(null);
+    } on Object catch (error, stackTrace) {
+      return ResultFailure<void>(_mapError(error, stackTrace));
+    }
+  }
 
+  @override
+  Future<Result<void>> resendSignupCode(String email) async {
+    try {
+      await _signup.resend(email: email.trim(), type: OtpType.signup);
+      return const Success<void>(null);
+    } on Object catch (error, stackTrace) {
+      return ResultFailure<void>(_mapError(error, stackTrace));
+    }
+  }
+
+  @override
+  Future<Result<void>> verifySignupCode({
+    required String email,
+    required String code,
+  }) async {
+    if (!RegExp(r'^[0-9]{6,10}$').hasMatch(code.trim())) {
+      return const ResultFailure<void>(
+        AuthFailure(AuthFailureReason.invalidSignupCode),
+      );
+    }
+    try {
+      // The signup type scopes verification to a confirmation token. A
+      // password-recovery token belongs only to the separate recovery client.
+      final response = await _client.auth.verifyOTP(
+        email: email.trim(),
+        token: code.trim(),
+        type: OtpType.signup,
+      );
+      if (response.session == null) {
+        return const ResultFailure<void>(
+          AuthFailure(AuthFailureReason.invalidSignupCode),
+        );
+      }
+      // The normal auth stream resolves the database role and status.
       return const Success<void>(null);
     } on Object catch (error, stackTrace) {
       return ResultFailure<void>(_mapError(error, stackTrace));
@@ -134,7 +182,10 @@ class SupabaseAuthRepository implements AuthRepository {
   }
 
   AppFailure _mapError(Object error, StackTrace stackTrace) {
-    if (error is SocketException || error is HttpException) {
+    if (error is SocketException ||
+        error is HttpException ||
+        error is ClientException ||
+        error is AuthRetryableFetchException) {
       return NetworkFailure(cause: error, stackTrace: stackTrace);
     }
 
@@ -169,6 +220,16 @@ class SupabaseAuthRepository implements AuthRepository {
     final code = error.code?.toLowerCase() ?? '';
     final message = error.message.toLowerCase();
 
+    if (code == 'email_not_confirmed' ||
+        message.contains('email not confirmed')) {
+      return AuthFailureReason.emailNotConfirmed;
+    }
+    if (code == 'otp_expired' ||
+        code == 'otp_invalid' ||
+        message.contains('token has expired') ||
+        message.contains('invalid otp')) {
+      return AuthFailureReason.invalidSignupCode;
+    }
     if (code == 'invalid_credentials' ||
         message.contains('invalid login credentials')) {
       return AuthFailureReason.invalidCredentials;
@@ -202,5 +263,15 @@ class SupabaseAuthRepository implements AuthRepository {
 
 /// The application-wide [AuthRepository].
 @Riverpod(keepAlive: true)
-AuthRepository authRepository(Ref<AuthRepository> ref) =>
-    SupabaseAuthRepository(ref.watch(supabaseClientProvider));
+AuthRepository authRepository(Ref<AuthRepository> ref) {
+  final signup = GoTrueClient(
+    httpClient: ref.watch(passwordTransportProvider),
+    url: '${Env.supabaseUrl.replaceFirst(RegExp(r'/+$'), '')}/auth/v1',
+    headers: {'apikey': Env.supabaseAnonKey},
+    autoRefreshToken: false,
+    flowType: AuthFlowType.implicit,
+  );
+  ref.onDispose(signup.dispose);
+  return SupabaseAuthRepository(ref.watch(supabaseClientProvider),
+      signupClient: signup);
+}

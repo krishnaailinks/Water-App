@@ -45,16 +45,18 @@ class AppCard extends StatelessWidget {
         ),
         boxShadow: AppShadows.soft,
       ),
-      child: onTap == null
-          ? content
-          : Material(
-              type: MaterialType.transparency,
-              child: InkWell(
+      // Grouped ListTiles also paint ink on this surface, even when the
+      // enclosing card itself has no tap handler.
+      child: Material(
+        type: MaterialType.transparency,
+        child: onTap == null
+            ? content
+            : InkWell(
                 onTap: onTap,
                 borderRadius: AppRadius.cardAll,
                 child: content,
               ),
-            ),
+      ),
     );
   }
 }

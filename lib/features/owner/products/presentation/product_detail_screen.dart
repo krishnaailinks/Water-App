@@ -19,6 +19,7 @@ import '../../../../core/widgets/app_skeleton.dart';
 import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../domain/models/product.dart';
 import '../../../../domain/models/product_image.dart';
+import '../../../../domain/models/product_specifications.dart';
 import '../application/product_actions_controller.dart';
 import '../application/product_detail_controller.dart';
 import 'widgets/barcode_block.dart';
@@ -264,6 +265,10 @@ class _PricingCard extends StatelessWidget {
             style: context.textTheme.titleSmall?.copyWith(color: AppColors.ink),
           ),
           const SizedBox(height: Spacing.x4),
+          if (product.cataloguePrice case final amount?)
+            _Row(label: l10n.customerPrice, value: amount)
+          else
+            Text('${l10n.customerPrice} · ${l10n.askForPrice}'),
           _Row(label: l10n.labelWholesale, value: product.wholesalePrice),
           _Row(label: l10n.labelRetail, value: product.retailPrice),
           if (product.mrp != null)
@@ -336,7 +341,8 @@ class _SpecificationsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final entries = product.specifications.entries.toList();
+    final entries = visibleSpecificationRows(product.specifications);
+    final capacity = product.capacity?.trim() ?? '';
 
     return AppCard(
       child: Column(
@@ -347,9 +353,9 @@ class _SpecificationsCard extends StatelessWidget {
             style: context.textTheme.titleSmall?.copyWith(color: AppColors.ink),
           ),
           const SizedBox(height: Spacing.x4),
-          if (product.capacity != null)
-            _TextRow(label: l10n.fieldCapacity, value: product.capacity!),
-          if (entries.isEmpty && product.capacity == null)
+          if (capacity.isNotEmpty)
+            _TextRow(label: l10n.fieldCapacity, value: capacity),
+          if (entries.isEmpty && capacity.isEmpty)
             Text(
               l10n.detailNoSpecifications,
               style: context.textTheme.bodySmall?.copyWith(
@@ -357,7 +363,7 @@ class _SpecificationsCard extends StatelessWidget {
               ),
             ),
           for (final entry in entries)
-            _TextRow(label: entry.key, value: '${entry.value}'),
+            _TextRow(label: entry.key, value: entry.value),
         ],
       ),
     );

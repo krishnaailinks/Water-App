@@ -1,14 +1,7 @@
 import '../../core/router/app_routes.dart';
 import '../../domain/enums/user_role.dart';
-import '../../l10n/generated/app_localizations.dart';
 import '../shared/dealer/domain/dealer_experience.dart';
 
-/// The dealer build as a retailer sees it.
-///
-/// Every screen behind this object is the one the wholesaler build uses. The
-/// figures on it are the retail figures because `catalog_view` resolved them
-/// from the caller's role inside the database, not because anything here asked
-/// for them.
 const DealerExperience retailerExperience = DealerExperience(
   role: UserRole.retailer,
   catalogueRoute: AppRoutes.retailerCatalogue,
@@ -17,11 +10,8 @@ const DealerExperience retailerExperience = DealerExperience(
   accountRoute: AppRoutes.retailerAccount,
   passwordRoute: AppRoutes.retailerPassword,
   productRoute: AppRoutes.retailerProduct,
-  priceLabel: _priceLabel,
   quotation: _quotation,
 );
-
-String _priceLabel(AppLocalizations l10n) => l10n.labelRetailPrice;
 
 /// The sheet a retailer hands to the customer standing in the shop.
 ///

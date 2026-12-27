@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../../../core/errors/app_failure.dart';
+import '../../../../core/errors/failure_presentation.dart';
+import '../../../../core/widgets/app_error_state.dart';
 import '../../../../core/extensions/build_context_x.dart';
+import '../../../../core/router/app_routes.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/widgets/app_card.dart';
@@ -10,6 +15,7 @@ import '../../../../data/repositories/supabase_product_registration_repository.d
 import '../../../../domain/enums/product_category.dart';
 import '../../../../domain/models/product_lookup.dart';
 import '../../../shared/unit/presentation/widgets/edit_registration_dialog.dart';
+import '../../reminders/presentation/reminder_form.dart';
 
 /// Admin/Owner screen to view and search all registered products.
 ///
@@ -43,7 +49,7 @@ class _AdminRegistrationsScreenState
     _future = ref.read(productRegistrationRepositoryProvider).fetchRegistrations().then(
           (result) => result.fold(
             onSuccess: (units) => units,
-            onFailure: (_) => <ProductLookup>[],
+            onFailure: (failure) => throw failure,
           ),
         );
   }
@@ -82,9 +88,15 @@ class _AdminRegistrationsScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Product Registrations'),
+        title: Text(context.l10n.registrationListTitle),
         actions: <Widget>[
           IconButton(
+            icon: const Icon(Icons.add_rounded),
+            tooltip: context.l10n.registerPurchase,
+            onPressed: _registerPurchase,
+          ),
+          IconButton(
+            tooltip: context.l10n.actionRefresh,
             icon: const Icon(Icons.refresh_rounded),
             onPressed: () {
               setState(() {
@@ -119,9 +131,10 @@ class _AdminRegistrationsScreenState
                 }
 
                 if (snapshot.hasError) {
-                  return Center(
-                    child: Text(
-                        'Failed to load registrations: ${snapshot.error}'),
+                  final error = snapshot.error;
+                  return AppErrorState(
+                    failure: error is AppFailure ? error : UnexpectedFailure(cause: error),
+                    onRetry: () => setState(_loadRegistrations),
                   );
                 }
 
@@ -232,12 +245,18 @@ class _AdminRegistrationsScreenState
     );
   }
 
+  Future<void> _registerPurchase() async {
+    final purchase = await context.push<ProductLookup>(AppRoutes.productRegistration);
+    if (!mounted || purchase?.registration == null) return;
+    setState(_loadRegistrations);
+  }
+
   Future<void> _editRegistration(
       ProductRegistrationInfo reg, ProductLookup unit) async {
     final result = await EditRegistrationDialog.show(context, reg);
 
     if (result != null && mounted) {
-      await ref.read(productRegistrationRepositoryProvider).updateRegistration(
+      final saved = await ref.read(productRegistrationRepositoryProvider).updateRegistration(
             registrationId: reg.id,
             customerName: result['customerName']!,
             customerPhone: result['customerPhone']!,
@@ -248,11 +267,15 @@ class _AdminRegistrationsScreenState
             sellerPhone: result['sellerPhone'],
           );
 
-      if (mounted) {
-        setState(() {
-          _loadRegistrations();
-        });
+      if (!mounted) return;
+      final failure = saved.failureOrNull;
+      if (failure != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(failure.message(context.l10n))),
+        );
+        return;
       }
+      setState(_loadRegistrations);
     }
   }
 
@@ -262,7 +285,8 @@ class _AdminRegistrationsScreenState
       builder: (dialogCtx) => AlertDialog(
         title: const Text('Delete Registration'),
         content: Text(
-            'Are you sure you want to delete registration for "${reg.customerName}"?'),
+            'Are you sure you want to delete registration for "${reg.customerName}"?\n\n'
+            '${context.l10n.reminderRegistrationDeleted}'),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(dialogCtx).pop(false),
@@ -280,12 +304,18 @@ class _AdminRegistrationsScreenState
     );
 
     if (confirmed == true && mounted) {
-      await ref.read(productRegistrationRepositoryProvider).deleteRegistration(reg.id);
-      if (mounted) {
-        setState(() {
-          _loadRegistrations();
-        });
+      final deletion = await ref
+          .read(productRegistrationRepositoryProvider)
+          .deleteRegistration(reg.id);
+      if (!mounted) return;
+      final failure = deletion.failureOrNull;
+      if (failure != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(failure.message(context.l10n))),
+        );
+        return;
       }
+      setState(_loadRegistrations);
     }
   }
 }
@@ -467,16 +497,12 @@ class _RegistrationCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: Spacing.x1),
-            Row(
-              children: <Widget>[
-                Text(
-                  'Product Barcode: ${unit.serialNumber}',
-                  style: context.textTheme.bodySmall?.copyWith(
-                    color: Colors.grey.shade700,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
+            Text(
+              'Product Barcode: ${unit.serialNumber}',
+              style: context.textTheme.bodySmall?.copyWith(
+                color: Colors.grey.shade700,
+                fontWeight: FontWeight.w600,
+              ),
             ),
             if (reg != null) ...<Widget>[
               const SizedBox(height: Spacing.x2),
@@ -510,6 +536,11 @@ class _RegistrationCard extends StatelessWidget {
                 'Warranty End: ${reg.warrantyEndDate.day}/${reg.warrantyEndDate.month}/${reg.warrantyEndDate.year}',
                 style: context.textTheme.bodySmall
                     ?.copyWith(color: Colors.grey.shade600),
+              ),
+              TextButton.icon(
+                onPressed: () => showReminderForm(context, purchase: unit),
+                icon: const Icon(Icons.add_alert_outlined),
+                label: Text(context.l10n.reminderNew),
               ),
               // Seller info box.
               if (reg.sellerName != null ||

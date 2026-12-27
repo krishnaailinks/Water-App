@@ -5,6 +5,10 @@ import '../../../../core/errors/app_failure.dart';
 import '../../../../core/errors/failure_presentation.dart';
 import '../../../../core/extensions/build_context_x.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/validators.dart';
+import '../../../../core/utils/product_code.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+import '../application/product_detail_controller.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/app_confirm_dialog.dart';
@@ -12,6 +16,7 @@ import '../../../../core/widgets/app_error_state.dart';
 import '../../../../core/widgets/app_skeleton.dart';
 import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../domain/models/product_draft.dart';
+import '../../dashboard/application/dashboard_controller.dart';
 import '../application/product_form_controller.dart';
 import '../application/product_list_controller.dart';
 import 'sections/availability_section.dart';
@@ -78,6 +83,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     _controller(_FormField.description).text = draft.description;
     _controller(_FormField.capacity).text = draft.capacity;
     _controller(_FormField.mrp).text = draft.mrp;
+    _controller(_FormField.customer).text = draft.customerPrice;
     _controller(_FormField.wholesale).text = draft.wholesalePrice;
     _controller(_FormField.retail).text = draft.retailPrice;
     _controller(_FormField.stockQuantity).text = draft.stockQuantity;
@@ -109,6 +115,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
   }
 
   Future<void> _save() async {
+    if (_isSaving) return;
     final l10n = context.l10n;
     final notifier = ref.read(
       productFormControllerProvider(widget.productId).notifier,
@@ -116,38 +123,54 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
 
     setState(() => _hasAttemptedSubmit = true);
 
-    if (!(_formKey.currentState?.validate() ?? false) || !notifier.canSubmit) {
-      if (notifier.canSubmit == false && mounted) {
-        final draft = ref
-            .read(productFormControllerProvider(widget.productId))
-            .valueOrNull;
-        if (draft?.hasUploadsInFlight ?? false) {
-          AppSnackbar.show(context, l10n.formUploadsInFlight);
-        }
-      }
+    final draft = ref.read(productFormControllerProvider(widget.productId)).requireValue;
+    final formValid = _formKey.currentState?.validate() ?? false;
+    if (!formValid || !notifier.canSubmit) {
+      final nameError = Validators.name(draft.name, l10n, l10n.fieldProductName);
+      final issue = switch (draft) {
+        _ when draft.hasUploadsInFlight => l10n.formUploadsInFlight,
+        _ when draft.images.any((e) => e.failureMessage != null) => l10n.photosUploadFailed,
+        _ when nameError != null => nameError,
+        _ when draft.category == null => l10n.formChooseCategory,
+        _ when !notifier.priceValidation.isValid => l10n.formCheckPrices,
+        _ when draft.customCode != draft.productCode &&
+            (draft.isEditing || draft.customCode.trim().isNotEmpty) &&
+            !ProductCode.isValid(draft.customCode) => l10n.scanInvalidCode,
+        _ => l10n.formCheckStock,
+      };
+      AppSnackbar.error(context, issue);
       return;
     }
-
-    final draftBeforeSave = ref
-        .read(productFormControllerProvider(widget.productId))
-        .valueOrNull;
-    final previousStock = draftBeforeSave?.stockQuantityValue ?? 0;
-
+    final previousStock = notifier.initialStockQuantity;
     setState(() => _isSaving = true);
     final outcome = await notifier.save();
     if (!mounted) {
       return;
     }
     setState(() => _isSaving = false);
-
-    if (outcome.failure != null) {
-      // The draft is untouched, so every field the owner typed is still here.
-      AppSnackbar.error(context, outcome.failure!.title(context.l10n));
-      return;
+    // The write already succeeded even when photos need a retry. Refresh
+    // observers independently so an offline list cannot undo the save UI.
+    if (outcome.product != null) {
+      ref
+        ..invalidate(productDetailControllerProvider(outcome.product!.id))
+        ..invalidate(productListControllerProvider)
+        ..invalidate(recentProductsCardProvider)
+        ..invalidate(productCountsCardProvider);
     }
 
-    await ref.read(productListControllerProvider.notifier).refresh();
-    if (!mounted) {
+    if (outcome.failure != null) {
+      if (outcome.product != null) {
+        _controller(_FormField.customCode).text = outcome.product!.productCode;
+      }
+      final cause = outcome.failure!.cause;
+      final message = outcome.product != null
+          ? l10n.formPhotosRetry
+          : switch (cause) {
+              PostgrestException(code: '23505') => l10n.formDuplicateCode,
+              PostgrestException(code: '23514') when cause.message.contains('product_code') => l10n.formCodeLocked,
+              _ => outcome.failure!.title(l10n),
+            };
+      AppSnackbar.error(context, message);
       return;
     }
 
@@ -179,7 +202,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (bool didPop, Object? result) async {
-        if (didPop) {
+        if (didPop || _isSaving) {
           return;
         }
         final navigator = Navigator.of(context);
@@ -204,16 +227,16 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
           ),
           data: (ProductDraft draft) {
             _seed(draft);
-            return Form(
+            return AbsorbPointer(absorbing: _isSaving, child: Form(
               key: _formKey,
-              child: ListView(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(
                   Spacing.x4,
                   Spacing.x5,
                   Spacing.x4,
                   Spacing.x10,
                 ),
-                children: <Widget>[
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: <Widget>[
                   _SectionHeader(label: l10n.sectionPhotos),
                   PhotosSection(productId: widget.productId, draft: draft),
                   const SizedBox(height: Spacing.x8),
@@ -239,6 +262,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                     productId: widget.productId,
                     draft: draft,
                     mrpController: _controller(_FormField.mrp),
+                    customerController: _controller(_FormField.customer),
                     wholesaleController: _controller(_FormField.wholesale),
                     retailController: _controller(_FormField.retail),
                   ),
@@ -261,9 +285,9 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                     onPressed: _save,
                     isLoading: _isSaving,
                   ),
-                ],
+                ]),
               ),
-            );
+            ));
           },
         ),
       ),
@@ -272,7 +296,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
 }
 
 /// Identifiers for the text controllers this form owns.
-enum _FormField { name, model, description, capacity, mrp, wholesale, retail, stockQuantity, customCode }
+enum _FormField { name, model, description, capacity, mrp, customer, wholesale, retail, stockQuantity, customCode }
 
 class _SectionHeader extends StatelessWidget {
   const _SectionHeader({required this.label});

@@ -7,9 +7,8 @@ part 'product.g.dart';
 
 /// A catalogue product exactly as the owner sees it.
 ///
-/// This model carries BOTH prices and is therefore only ever populated from a
-/// query the owner made. Wholesalers and retailers never receive this shape:
-/// they read catalog_view, which resolves a single entitled price column.
+/// Owner queries include both trade prices and the optional customer price.
+/// The shared catalogue only receives the effective customer amount.
 @freezed
 class Product with _$Product {
   /// Creates a product.
@@ -29,6 +28,7 @@ class Product with _$Product {
     String? description,
     String? capacity,
     double? mrp,
+    double? customerPrice,
     int? warrantyMonths,
     int? stockQuantity,
     String? createdBy,
@@ -39,6 +39,9 @@ class Product with _$Product {
   /// Reads a products row.
   factory Product.fromJson(Map<String, dynamic> json) =>
       _$ProductFromJson(json);
+
+  /// The same fallback used by the public catalogue view.
+  double? get cataloguePrice => customerPrice ?? ((mrp ?? 0) > 0 ? mrp : null);
 
   /// Available stock count (defaults to 0 if out of stock).
   int get availableStock => stockQuantity ?? (inStock ? 1 : 0);

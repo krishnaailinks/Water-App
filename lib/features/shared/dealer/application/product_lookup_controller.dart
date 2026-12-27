@@ -69,10 +69,25 @@ class ProductLookupController extends _$ProductLookupController {
       return const LookupInvalidCode();
     }
 
+    // Both scanner and manual lookup read this auto-dispose notifier
+    // without a listener. Keep it alive while any lookup is in progress.
+    final link = ref.keepAlive();
+    try {
+      return await _lookup(code);
+    } finally {
+      link.close();
+    }
+  }
+
+  Future<LookupOutcome> _lookup(String code) async {
     // 1. Product barcode & registration lookup
     final result = await ref.read(productRegistrationRepositoryProvider).findProductByBarcode(code);
     final failure = result.failureOrNull;
     if (failure != null) {
+      if (failure is NetworkFailure) {
+        final cached = ref.read(catalogueControllerProvider.notifier).findInLoaded(code);
+        if (cached != null) return LookupFound(cached);
+      }
       ref.read(sessionGuardProvider).handle(failure);
       return LookupFailed(failure);
     }
@@ -108,19 +123,23 @@ Future<CatalogProduct?> productByCode(
   Ref<AsyncValue<CatalogProduct?>> ref,
   String productCode,
 ) async {
+  final products = ref.read(catalogRepositoryProvider);
+  final guard = ref.read(sessionGuardProvider);
+  final catalogue = ref.read(catalogueControllerProvider.notifier);
+  final lookup = ref.watch(productLookupControllerProvider.notifier);
   final cleanCode = ProductCode.normalise(productCode) ?? productCode.trim().toUpperCase();
 
   // 1. Check loaded catalogue cache
-  final cached = ref.read(catalogueControllerProvider.notifier).findInLoaded(cleanCode);
+  final cached = catalogue.findInLoaded(cleanCode);
   if (cached != null) {
     return cached;
   }
 
   // 2. Fetch real CatalogProduct from catalogRepositoryProvider (catalog_view)
-  final catResult = await ref.read(catalogRepositoryProvider).findByCode(cleanCode);
+  final catResult = await products.findByCode(cleanCode);
   final catFailure = catResult.failureOrNull;
   if (catFailure != null) {
-    ref.read(sessionGuardProvider).handle(catFailure);
+    guard.handle(catFailure);
     throw catFailure;
   }
 
@@ -130,29 +149,21 @@ Future<CatalogProduct?> productByCode(
   }
 
   // 3. Fallback to product/unit barcode lookup
-  final outcome = await ref
-      .read(productLookupControllerProvider.notifier)
-      .lookup(cleanCode);
+  final outcome = await lookup.lookup(cleanCode);
 
   switch (outcome) {
     case LookupFound(:final product):
       return product;
     case LookupUnitFound(:final unit):
-      final inCache = ref
-          .read(catalogueControllerProvider.notifier)
-          .findInLoaded(unit.productCode ?? unit.serialNumber);
+      final inCache = catalogue.findInLoaded(unit.productCode ?? unit.serialNumber);
       if (inCache != null) {
         return inCache;
       }
-      final byCode = await ref
-          .read(catalogRepositoryProvider)
-          .findByCode(unit.productCode ?? '');
+      final byCode = await products.findByCode(unit.productCode ?? '');
       if (byCode.valueOrNull != null) {
         return byCode.valueOrNull;
       }
-      final bySerial = await ref
-          .read(catalogRepositoryProvider)
-          .findByCode(unit.serialNumber);
+      final bySerial = await products.findByCode(unit.serialNumber);
       return bySerial.valueOrNull;
     case LookupNotFound() || LookupInvalidCode():
       return null;

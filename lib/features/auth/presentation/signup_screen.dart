@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/config/app_config.dart';
+import '../../../core/errors/app_failure.dart';
 import '../../../core/errors/failure_presentation.dart';
 import '../../../core/extensions/build_context_x.dart';
 import '../../../core/router/app_routes.dart';
@@ -16,13 +17,13 @@ import '../../../core/widgets/app_text_field.dart';
 import '../../../domain/enums/user_role.dart';
 import '../../../domain/models/sign_up_request.dart';
 import '../application/auth_controller.dart';
+import 'signup_verification.dart';
 import 'widgets/auth_shell.dart';
 import 'widgets/role_selector.dart';
 
 /// Dealer registration.
 ///
-/// The account this creates is always pending: status is set by the database
-/// trigger, not by anything sent from here.
+/// The database decides role and approval status after registration.
 class SignupScreen extends ConsumerStatefulWidget {
   /// Creates the sign-up screen.
   const SignupScreen({super.key});
@@ -35,11 +36,19 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   final Map<String, TextEditingController> _controllers =
       <String, TextEditingController>{
-        for (final field in _SignupField.values)
-          field.name: TextEditingController(),
-      };
+    for (final field in _SignupField.values)
+      field.name: TextEditingController(),
+  };
 
   UserRole _role = UserRole.retailer;
+  bool _confirmSignup = false;
+
+  void _backToLogin() {
+    final from = GoRouterState.of(context).uri.queryParameters['from'];
+    context.go(from == null || from.isEmpty
+        ? AppRoutes.login
+        : '${AppRoutes.login}?from=${Uri.encodeComponent(from)}');
+  }
 
   @override
   void initState() {
@@ -75,34 +84,43 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
       gstNumber: _controller(_SignupField.gstNumber).text.trim().toUpperCase(),
     );
 
-    final failure = await ref
-        .read(authControllerProvider.notifier)
-        .signUp(request);
+    final failure =
+        await ref.read(authControllerProvider.notifier).signUp(request);
 
     if (!mounted) {
       return;
     }
 
     if (failure != null) {
-      AppSnackbar.error(context, failure.title(context.l10n));
+      final disabled = failure is AuthFailure &&
+          failure.reason == AuthFailureReason.confirmationDisabled;
+      AppSnackbar.error(
+          context,
+          disabled
+              ? SignupText(context).disabled
+              : failure.title(context.l10n));
       return;
     }
 
-    AppSnackbar.success(
-      context,
-      'Registration submitted successfully. Please sign in.',
-    );
-    context.go(AppRoutes.login);
+    _controller(_SignupField.password).clear();
+    setState(() => _confirmSignup = true);
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final isSubmitting = ref.watch(authControllerProvider).isLoading;
+    if (_confirmSignup) {
+      return SignupVerification(
+        email: _controller(_SignupField.email).text,
+        justRegistered: true,
+        onBack: _backToLogin,
+      );
+    }
 
     return AuthShell(
       title: l10n.signupTitle,
-      subtitle: l10n.signupSubtitle,
+      subtitle: SignupText(context).signupHelp,
       children: <Widget>[
         Form(
           key: _formKey,
@@ -227,8 +245,9 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
           ),
         ),
         const SizedBox(height: Spacing.x6),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
             Text(
               l10n.signupHaveAccount,
@@ -239,7 +258,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
             const SizedBox(width: Spacing.x1),
             AppButton(
               label: l10n.signupSignIn,
-              onPressed: isSubmitting ? null : () => context.pop(),
+              onPressed: isSubmitting ? null : _backToLogin,
               variant: AppButtonVariant.text,
               isExpanded: false,
             ),

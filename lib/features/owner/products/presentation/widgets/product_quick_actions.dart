@@ -35,10 +35,10 @@ class ProductQuickActions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final controller = ref.read(productActionsControllerProvider.notifier);
+    final controller = ref.watch(productActionsControllerProvider.notifier);
 
     Future<void> run(Future<AppFailure?> Function() action) async {
-      final screenContext = context;
+      final screenContext = Navigator.of(context).context;
       Navigator.of(context).pop();
       final failure = await action();
       if (failure != null && screenContext.mounted) {
@@ -103,7 +103,7 @@ class ProductQuickActions extends ConsumerWidget {
             title: Text(l10n.quickDuplicate),
             onTap: () async {
               final navigator = Navigator.of(context);
-              final screenContext = context;
+              final screenContext = Navigator.of(context).context;
               navigator.pop();
               final outcome = await controller.duplicate(product);
               if (!screenContext.mounted) {
@@ -142,7 +142,7 @@ class ProductQuickActions extends ConsumerWidget {
               ),
             ),
             onTap: () async {
-              final screenContext = context;
+              final screenContext = Navigator.of(context).context;
               final confirmed = await AppConfirmDialog.show(
                 context,
                 title: l10n.deleteProductTitle,
@@ -150,10 +150,10 @@ class ProductQuickActions extends ConsumerWidget {
                 confirmLabel: l10n.actionDelete,
                 isDestructive: true,
               );
-              if (!confirmed || !screenContext.mounted) {
+              if (!confirmed || !context.mounted || !screenContext.mounted) {
                 return;
               }
-              Navigator.of(screenContext).pop();
+              Navigator.of(context).pop();
               final failure = await controller.delete(product);
               if (!screenContext.mounted) {
                 return;

@@ -5,13 +5,12 @@ import '../../../../../core/theme/app_colors.dart';
 import '../../../../../core/theme/app_radius.dart';
 import '../../../../../core/theme/app_spacing.dart';
 import '../../../../../core/theme/app_typography.dart';
-import '../../../../../core/utils/formatters.dart';
 import '../../../../../core/widgets/app_badge.dart';
 import '../../../../../core/widgets/app_card.dart';
 import '../../../../../domain/models/catalog_product.dart';
-import '../../domain/price_view_mode.dart';
 import '../category_label.dart';
 import 'catalogue_image.dart';
+import 'customer_price.dart';
 
 /// The measurements the catalogue grid and its skeleton must agree on.
 ///
@@ -27,11 +26,11 @@ abstract final class CatalogueGridMetrics {
 
   /// The part of the details block that does not grow with the text scale.
   ///
-  /// Card padding above and below, the three gaps between the lines, the two
-  /// points between the price label and the price, and the badge's own
+  /// Card padding above and below, the three gaps between the lines, the gap
+  /// between the price label and the price, and the badge's own
   /// vertical inset.
   static const double _fixedDetailHeight =
-      Spacing.x3 * 2 + Spacing.x1 + Spacing.x2 * 2 + Spacing.x1 * 2 + 2;
+      Spacing.x3 * 2 + Spacing.x1 + Spacing.x2 * 2 + Spacing.x1 * 3;
 
   /// How many columns fit across [width].
   static int columnsFor(double width) => width < _twoColumnMinWidth ? 1 : 2;
@@ -66,7 +65,8 @@ abstract final class CatalogueGridMetrics {
         _lineHeight(scaler, AppTypography.bodySm) +
         _lineHeight(scaler, AppTypography.labelSm, lines: 2) +
         _lineHeight(scaler, AppTypography.labelSm, lines: 2) +
-        _lineHeight(scaler, AppTypography.titleMd);
+        _lineHeight(scaler, AppTypography.titleMd) +
+        _lineHeight(scaler, AppTypography.bodySm); // MRP and discount
 
     final computed = tileWidth(width) / imageAspectRatio + text + _fixedDetailHeight;
     return computed.clamp(280.0, 600.0);
@@ -80,27 +80,17 @@ abstract final class CatalogueGridMetrics {
   }) => scaler.scale(style.fontSize ?? 14.0) * (style.height ?? 1.2) * lines;
 }
 
-/// One product in a dealer catalogue grid.
-///
-/// The price displayed depends on [viewMode]:
-/// - [PriceViewMode.mrpOnly]             → shows MRP (guest / no login)
-/// - [PriceViewMode.wholesaleOnly]       → shows the wholesale price only
-/// - [PriceViewMode.retailerWithDiscount] → shows retailer price (no discount
-///   badge in the compact card; the detail screen shows the full breakdown)
+/// A customer-facing product tile for every account type.
 class CatalogueCard extends StatelessWidget {
   /// Creates a catalogue card.
   const CatalogueCard({
     required this.product,
-    required this.viewMode,
     required this.onTap,
     super.key,
   });
 
   /// The product to render.
   final CatalogProduct product;
-
-  /// Controls which price figure is shown.
-  final PriceViewMode viewMode;
 
   /// Opens the product detail screen.
   final VoidCallback onTap;
@@ -153,72 +143,7 @@ class CatalogueCard extends StatelessWidget {
                     tone: AppBadgeTone.info,
                   ),
                   const SizedBox(height: Spacing.x2),
-                  // Render price with discount & strikethrough MRP for Guest and Retailer
-                  Builder(
-                    builder: (context) {
-                      final hasDiscount = product.mrp != null && product.mrp! > product.price;
-                      final showDiscount = (viewMode == PriceViewMode.mrpOnly ||
-                              viewMode == PriceViewMode.retailerWithDiscount) &&
-                          hasDiscount;
-
-                      if (showDiscount) {
-                        final discountPercent =
-                            (((product.mrp! - product.price) / product.mrp!) * 100).round();
-                        return FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: <Widget>[
-                              Text(
-                                '↓$discountPercent%',
-                                style: context.textTheme.labelMedium?.copyWith(
-                                  color: AppColors.success,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(width: Spacing.x1),
-                              Text(
-                                AppFormat.rupees(product.mrp!),
-                                style: context.textTheme.bodySmall?.copyWith(
-                                  color: AppColors.textSecondary,
-                                  decoration: TextDecoration.lineThrough,
-                                ),
-                              ),
-                              const SizedBox(width: Spacing.x1),
-                              Text(
-                                AppFormat.rupees(product.price),
-                                style: context.textTheme.titleMedium?.copyWith(
-                                  color: AppColors.ink,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }
-
-                      final fallbackPrice = switch (viewMode) {
-                        PriceViewMode.mrpOnly => product.price,
-                        PriceViewMode.wholesaleOnly => product.price,
-                        PriceViewMode.retailerWithDiscount => product.price,
-                      };
-
-                      return FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Text(
-                          AppFormat.rupees(fallbackPrice),
-                          maxLines: 1,
-                          style: context.textTheme.titleMedium?.copyWith(
-                            color: AppColors.ink,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                  CustomerPrice(product: product),
                 ],
               ),
             ),

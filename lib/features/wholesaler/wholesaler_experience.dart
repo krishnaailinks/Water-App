@@ -1,9 +1,7 @@
 import '../../core/router/app_routes.dart';
 import '../../domain/enums/user_role.dart';
-import '../../l10n/generated/app_localizations.dart';
 import '../shared/dealer/domain/dealer_experience.dart';
 
-/// The dealer build as a wholesaler sees it.
 const DealerExperience wholesalerExperience = DealerExperience(
   role: UserRole.wholesaler,
   catalogueRoute: AppRoutes.wholesalerCatalogue,
@@ -12,11 +10,8 @@ const DealerExperience wholesalerExperience = DealerExperience(
   accountRoute: AppRoutes.wholesalerAccount,
   passwordRoute: AppRoutes.wholesalerPassword,
   productRoute: AppRoutes.wholesalerProduct,
-  priceLabel: _priceLabel,
   quotation: _quotation,
 );
-
-String _priceLabel(AppLocalizations l10n) => l10n.labelWholesalePrice;
 
 /// The sheet a wholesaler forwards to a trade buyer.
 ///

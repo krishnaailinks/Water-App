@@ -12,7 +12,7 @@ _$CatalogProductImpl _$$CatalogProductImplFromJson(Map<String, dynamic> json) =>
       productCode: json['product_code'] as String,
       name: json['name'] as String,
       category: $enumDecode(_$ProductCategoryEnumMap, json['category']),
-      price: (json['price'] as num?)?.toDouble() ?? 0.0,
+      price: (json['customer_price'] as num?)?.toDouble() ?? 0.0,
       inStock: json['in_stock'] as bool? ?? true,
       specifications: json['specifications'] as Map<String, dynamic>? ??
           const <String, dynamic>{},
@@ -31,7 +31,7 @@ Map<String, dynamic> _$$CatalogProductImplToJson(
       'product_code': instance.productCode,
       'name': instance.name,
       'category': _$ProductCategoryEnumMap[instance.category]!,
-      'price': instance.price,
+      'customer_price': instance.price,
       'in_stock': instance.inStock,
       'specifications': instance.specifications,
       'model_number': instance.modelNumber,

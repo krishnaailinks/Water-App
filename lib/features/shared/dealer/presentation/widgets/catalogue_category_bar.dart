@@ -12,7 +12,7 @@ import '../../application/catalogue_controller.dart';
 /// Fixed full-width options bar placed right below the banner carousel.
 ///
 /// Features 3 equal-width fixed segmented buttons divided by vertical borders:
-/// 1. "Sort" dropdown (Name A-Z, Price Low to High, Price High to Low)
+/// 1. "Sort" dropdown (Category, Name A-Z, Price Low to High, Price High to Low)
 /// 2. "Category" dropdown (All categories, Domestic, Commercial, Industrial, Accessories)
 /// 3. "Customer Service" action button (opens support WhatsApp modal)
 class CatalogueCategoryBar extends ConsumerWidget {
@@ -32,7 +32,7 @@ class CatalogueCategoryBar extends ConsumerWidget {
     final controller = ref.read(catalogueQueryControllerProvider.notifier);
 
     final String categoryLabel = switch (query.category) {
-      null => 'Category',
+      null => l10n.filterCategory,
       ProductCategory.domestic => l10n.categoryDomestic,
       ProductCategory.commercial => l10n.categoryCommercial,
       ProductCategory.industrial => l10n.categoryIndustrial,
@@ -41,12 +41,13 @@ class CatalogueCategoryBar extends ConsumerWidget {
     };
 
     final String sortLabel = switch (query.sort) {
-      CatalogueSort.name => 'Sort',
+      CatalogueSort.category => l10n.catalogueSortLabel,
+      CatalogueSort.name => 'A–Z',
       CatalogueSort.priceAscending => 'Low-High',
       CatalogueSort.priceDescending => 'High-Low',
     };
 
-    final bool isSortActive = query.sort != CatalogueSort.name;
+    final bool isSortActive = query.sort != CatalogueSort.category;
     final bool isCategoryActive = query.category != null;
 
     return Container(
@@ -81,84 +82,50 @@ class CatalogueCategoryBar extends ConsumerWidget {
                 selectedValue: query.sort,
                 onSelected: (CatalogueSort sort) => controller.setSort(sort),
                 items: <PopupMenuEntry<CatalogueSort>>[
-                  PopupMenuItem<CatalogueSort>(
-                    value: CatalogueSort.name,
-                    child: Row(
-                      children: <Widget>[
-                        Icon(
-                          Icons.sort_by_alpha_rounded,
-                          size: 18,
-                          color: query.sort == CatalogueSort.name
-                              ? AppColors.primary
-                              : AppColors.ink,
-                        ),
-                        const SizedBox(width: Spacing.x2),
-                        Text(
-                          'Name (A to Z)',
-                          style: TextStyle(
-                            fontWeight: query.sort == CatalogueSort.name
-                                ? FontWeight.bold
-                                : FontWeight.normal,
-                            color: query.sort == CatalogueSort.name
+                  for (final sort in CatalogueSort.values)
+                    PopupMenuItem<CatalogueSort>(
+                      value: sort,
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            switch (sort) {
+                              CatalogueSort.category => Icons.category_rounded,
+                              CatalogueSort.name => Icons.sort_by_alpha_rounded,
+                              CatalogueSort.priceAscending =>
+                                Icons.arrow_upward_rounded,
+                              CatalogueSort.priceDescending =>
+                                Icons.arrow_downward_rounded,
+                            },
+                            size: 18,
+                            color: query.sort == sort
                                 ? AppColors.primary
                                 : AppColors.ink,
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  PopupMenuItem<CatalogueSort>(
-                    value: CatalogueSort.priceAscending,
-                    child: Row(
-                      children: <Widget>[
-                        Icon(
-                          Icons.arrow_upward_rounded,
-                          size: 18,
-                          color: query.sort == CatalogueSort.priceAscending
-                              ? AppColors.primary
-                              : AppColors.ink,
-                        ),
-                        const SizedBox(width: Spacing.x2),
-                        Text(
-                          'Price: Low to High',
-                          style: TextStyle(
-                            fontWeight: query.sort == CatalogueSort.priceAscending
-                                ? FontWeight.bold
-                                : FontWeight.normal,
-                            color: query.sort == CatalogueSort.priceAscending
-                                ? AppColors.primary
-                                : AppColors.ink,
+                          const SizedBox(width: Spacing.x2),
+                          Flexible(
+                            child: Text(
+                              switch (sort) {
+                                CatalogueSort.category => l10n.filterCategory,
+                                CatalogueSort.name =>
+                                  '${l10n.catalogueSortName} (A–Z)',
+                                CatalogueSort.priceAscending =>
+                                  l10n.catalogueSortPriceLow,
+                                CatalogueSort.priceDescending =>
+                                  l10n.catalogueSortPriceHigh,
+                              },
+                              style: TextStyle(
+                                fontWeight: query.sort == sort
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
+                                color: query.sort == sort
+                                    ? AppColors.primary
+                                    : AppColors.ink,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  PopupMenuItem<CatalogueSort>(
-                    value: CatalogueSort.priceDescending,
-                    child: Row(
-                      children: <Widget>[
-                        Icon(
-                          Icons.arrow_downward_rounded,
-                          size: 18,
-                          color: query.sort == CatalogueSort.priceDescending
-                              ? AppColors.primary
-                              : AppColors.ink,
-                        ),
-                        const SizedBox(width: Spacing.x2),
-                        Text(
-                          'Price: High to Low',
-                          style: TextStyle(
-                            fontWeight: query.sort == CatalogueSort.priceDescending
-                                ? FontWeight.bold
-                                : FontWeight.normal,
-                            color: query.sort == CatalogueSort.priceDescending
-                                ? AppColors.primary
-                                : AppColors.ink,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                 ],
               ),
             ),

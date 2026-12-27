@@ -48,6 +48,8 @@ abstract final class QuotationPdfBuilder {
     // Every line is one unit, so the total is the plain sum. The saved list
     // holds no quantities, and inventing a default above one would put a
     // figure on the sheet that nobody agreed to.
+    // A quote containing a missing amount cannot promise a final total.
+    final complete = products.every((p) => p.hasCustomerPrice);
     final total = products.fold<double>(
       0,
       (double sum, CatalogProduct product) => sum + product.price,
@@ -67,7 +69,13 @@ abstract final class QuotationPdfBuilder {
           _heading(style.documentTitle, quotedOn),
           pw.SizedBox(height: 10),
           _table(products),
-          _total(total),
+          if (complete)
+            _total(total)
+          else
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(top: 8),
+              child: pw.Text('Please confirm the missing prices before ordering.'),
+            ),
           pw.SizedBox(height: 12),
           _notes(style.notes),
         ],
@@ -198,7 +206,7 @@ abstract final class QuotationPdfBuilder {
             product.name,
             product.modelNumber ?? '',
             '1',
-            _money(product.price),
+            product.hasCustomerPrice ? _money(product.price) : 'On request',
           ],
       ],
     );

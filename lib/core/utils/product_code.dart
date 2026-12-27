@@ -18,6 +18,9 @@ abstract final class ProductCode {
   /// before any product exists.
   static const int length = 16;
 
+  /// Manual lookups also accept longer custom and physical-unit labels.
+  static const int maxInputLength = 75;
+
   static const String _alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
   static final RegExp _legacyPattern = RegExp(
@@ -32,6 +35,11 @@ abstract final class ProductCode {
   /// e.g. MWS-DOM-001, ABC-500, RO2026-001, MARUTI-X-0001, PRODUCT-A-25, etc.
   static final RegExp _generalPattern = RegExp(
     r'^[A-Z0-9][A-Z0-9_\-\.\/]{0,58}[A-Z0-9]$',
+  );
+
+  // A batch may be 64 characters plus a separator and a ten-digit sequence.
+  static final _batchOrLabel = RegExp(
+    r'^[A-Z0-9][A-Z0-9._/-]{0,63}(?:-[0-9]{1,10})?$',
   );
 
   /// Computes the base36 check character for a run of digits.
@@ -56,7 +64,7 @@ abstract final class ProductCode {
     }
 
     final candidate = code.trim().toUpperCase();
-    if (candidate.length < 2 || candidate.length > 60) {
+    if (candidate.length < 2 || candidate.length > maxInputLength) {
       return false;
     }
 
@@ -65,7 +73,10 @@ abstract final class ProductCode {
     if (legacyMatch != null) {
       final digits = legacyMatch.group(2)!;
       final expected = legacyMatch.group(3)!;
-      return checkCharacter(digits) == expected;
+      // Printed legacy labels use weights from the left. The active SQL
+      // generator counts from the right. Accept both during lookup.
+      return checkCharacter(digits) == expected ||
+          checkCharacter(digits.split('').reversed.join()) == expected;
     }
 
     // Check if valid general code format
@@ -78,8 +89,7 @@ abstract final class ProductCode {
       return false;
     }
     final candidate = code.trim().toUpperCase();
-    return candidate.startsWith('MWS-SN-') ||
-        _unitSerialPattern.hasMatch(candidate);
+    return _unitSerialPattern.hasMatch(candidate);
   }
 
   /// Normalises user input into the canonical form, or null if unusable.
@@ -91,6 +101,12 @@ abstract final class ProductCode {
     }
     final candidate = input.trim().toUpperCase();
     if (isValid(candidate) || isUnitSerial(candidate)) {
+      return candidate;
+    }
+    if ((!candidate.startsWith('MWS-SN-') ||
+            RegExp(r'.+-[0-9]{1,10}$').hasMatch(candidate)) &&
+        !_legacyPattern.hasMatch(candidate) &&
+        _batchOrLabel.hasMatch(candidate)) {
       return candidate;
     }
     return null;

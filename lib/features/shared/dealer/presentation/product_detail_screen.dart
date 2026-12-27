@@ -12,7 +12,6 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/utils/app_logger.dart';
 import '../../../../core/utils/contact_launcher.dart';
-import '../../../../core/utils/formatters.dart';
 import '../../../../core/utils/product_code.dart';
 import '../../../../core/widgets/app_badge.dart';
 import '../../../../core/widgets/app_button.dart';
@@ -29,10 +28,10 @@ import '../application/product_lookup_controller.dart';
 import '../application/product_share.dart';
 import '../application/saved_controller.dart';
 import '../domain/dealer_experience.dart';
-import '../domain/price_view_mode.dart';
 import 'category_label.dart';
 import 'widgets/catalogue_image.dart';
 import 'widgets/product_gallery.dart';
+import 'widgets/customer_price.dart';
 
 /// Everything a dealer needs to quote one product.
 ///
@@ -40,14 +39,9 @@ import 'widgets/product_gallery.dart';
 /// in are a scanned label and a code read out over the phone, and neither of
 /// them knows a uuid.
 ///
-/// There is one price on this screen. `catalog_view` resolved which one from
-/// the caller's role inside the database, so there is no second figure here to
-/// hide, dim or accidentally show — and [experience] names the figure without
-/// choosing it.
-///
 /// Prefixed because the owner build already has a `ProductDetailScreen` and
 /// the router imports both files into the same library.
-class DealerProductDetailScreen extends ConsumerWidget {
+class DealerProductDetailScreen extends ConsumerStatefulWidget {
   /// Creates the detail screen for [productCode].
   const DealerProductDetailScreen({
     required this.productCode,
@@ -62,21 +56,36 @@ class DealerProductDetailScreen extends ConsumerWidget {
   final DealerExperience experience;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DealerProductDetailScreen> createState() =>
+      _DealerProductDetailScreenState();
+}
+
+class _DealerProductDetailScreenState
+    extends ConsumerState<DealerProductDetailScreen> {
+  String? _handledEnquiry;
+
+  @override
+  Widget build(BuildContext context) {
+    final productCode = widget.productCode;
+    final experience = widget.experience;
     final l10n = context.l10n;
     final detail = ref.watch(productByCodeProvider(productCode));
     final product = detail.valueOrNull;
     final session = ref.watch(sessionControllerProvider).valueOrNull;
-    final viewMode = priceViewModeFromSession(session);
 
     final uri = GoRouterState.of(context).uri;
     final autoEnquire = uri.queryParameters['autoEnquire'] == 'true';
-    if (autoEnquire && product != null) {
+    if (autoEnquire &&
+        product != null &&
+        _handledEnquiry != productCode &&
+        session is SessionSignedIn &&
+        session.profile.isApproved) {
+      _handledEnquiry = productCode;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final session = ref.read(sessionControllerProvider).valueOrNull;
-        if (session is SessionSignedIn && session.profile.isApproved) {
-          _ActionBar.launchEnquire(context, product);
-        }
+        if (!mounted ||
+            ModalRoute.of(context)?.isCurrent != true ||
+            widget.productCode != productCode) return;
+        _ActionBar.launchEnquire(context, product);
       });
     }
 
@@ -92,17 +101,12 @@ class DealerProductDetailScreen extends ConsumerWidget {
         ),
         data: (CatalogProduct? value) => value == null
             ? _NoMatch(productCode: productCode, experience: experience)
-            : _Body(
-                product: value,
-                priceLabel: experience.priceLabel(l10n),
-                viewMode: viewMode,
-              ),
+            : _Body(product: value),
       ),
       // Pinned rather than scrolled to: save, share and enquire are why the
       // dealer opened this, and none of them should need a scroll to reach.
-      bottomNavigationBar: product == null
-          ? null
-          : _ActionBar(product: product),
+      bottomNavigationBar:
+          product == null ? null : _ActionBar(product: product),
     );
   }
 }
@@ -110,13 +114,9 @@ class DealerProductDetailScreen extends ConsumerWidget {
 class _Body extends StatelessWidget {
   const _Body({
     required this.product,
-    required this.priceLabel,
-    required this.viewMode,
   });
 
   final CatalogProduct product;
-  final String priceLabel;
-  final PriceViewMode viewMode;
 
   @override
   Widget build(BuildContext context) {
@@ -134,11 +134,7 @@ class _Body extends StatelessWidget {
         const SizedBox(height: Spacing.x5),
         _Header(product: product),
         const SizedBox(height: Spacing.x5),
-        _PriceCard(
-          product: product,
-          priceLabel: priceLabel,
-          viewMode: viewMode,
-        ),
+        AppCard(child: CustomerPrice(product: product, large: true)),
         const SizedBox(height: Spacing.x5),
         _SpecificationsCard(product: product),
         if (description.isNotEmpty) ...<Widget>[
@@ -199,9 +195,8 @@ class _Header extends StatelessWidget {
               // Red rather than amber when it is out. This is the one fact on
               // the screen that changes what the dealer can promise today, and
               // a caution colour reads as a footnote next to the price.
-              tone: product.inStock
-                  ? AppBadgeTone.success
-                  : AppBadgeTone.danger,
+              tone:
+                  product.inStock ? AppBadgeTone.success : AppBadgeTone.danger,
             ),
             if (capacity.isNotEmpty)
               AppBadge(label: capacity, icon: Icons.water_drop_outlined),
@@ -213,104 +208,6 @@ class _Header extends StatelessWidget {
           ],
         ),
       ],
-    );
-  }
-}
-class _PriceCard extends StatelessWidget {
-  const _PriceCard({
-    required this.product,
-    required this.priceLabel,
-    required this.viewMode,
-  });
-
-  final CatalogProduct product;
-  final String priceLabel;
-
-  /// Controls price presentation:
-  /// - [PriceViewMode.mrpOnly]              → guest: show MRP only
-  /// - [PriceViewMode.wholesaleOnly]        → wholesaler: plain price, no MRP
-  /// - [PriceViewMode.retailerWithDiscount] → retailer: MRP + price + discount %
-  final PriceViewMode viewMode;
-
-  @override
-  Widget build(BuildContext context) {
-    final hasDiscount = product.mrp != null && product.mrp! > product.price;
-    final showDiscount = (viewMode == PriceViewMode.mrpOnly ||
-            viewMode == PriceViewMode.retailerWithDiscount) &&
-        hasDiscount;
-
-    return AppCard(
-      padding: const EdgeInsets.symmetric(
-        horizontal: Spacing.x5,
-        vertical: Spacing.x4,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            viewMode == PriceViewMode.mrpOnly ? 'Price' : priceLabel,
-            style: context.textTheme.labelMedium?.copyWith(
-              color: AppColors.textSecondary,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: Spacing.x2),
-          if (showDiscount) ...<Widget>[
-            Builder(
-              builder: (context) {
-                final discountPercent =
-                    (((product.mrp! - product.price) / product.mrp!) * 100).round();
-                return FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: <Widget>[
-                      Text(
-                        '↓$discountPercent%',
-                        style: context.textTheme.headlineMedium?.copyWith(
-                          color: AppColors.success,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(width: Spacing.x3),
-                      Text(
-                        AppFormat.rupees(product.mrp!),
-                        style: context.textTheme.titleLarge?.copyWith(
-                          color: AppColors.textSecondary,
-                          decoration: TextDecoration.lineThrough,
-                        ),
-                      ),
-                      const SizedBox(width: Spacing.x3),
-                      Text(
-                        AppFormat.rupees(product.price),
-                        style: context.textTheme.headlineLarge?.copyWith(
-                          color: AppColors.ink,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ] else ...<Widget>[
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                AppFormat.rupees(product.price),
-                maxLines: 1,
-                style: context.textTheme.headlineLarge?.copyWith(
-                  color: AppColors.ink,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
     );
   }
 }
@@ -514,7 +411,8 @@ class _ActionBar extends ConsumerWidget {
           .replaceAll('&autoEnquire=true', '')
           .replaceAll('?autoEnquire=true', '');
       final separator = rawPath.contains('?') ? '&' : '?';
-      final returnUrl = Uri.encodeComponent('$rawPath${separator}autoEnquire=true');
+      final returnUrl =
+          Uri.encodeComponent('$rawPath${separator}autoEnquire=true');
       context.push('${AppRoutes.login}?from=$returnUrl');
       return;
     }
@@ -550,16 +448,15 @@ class _ActionBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final isSaved = ref
-        .watch(savedControllerProvider)
-        .contains(product.productCode);
+    final isSaved =
+        ref.watch(savedControllerProvider).contains(product.productCode);
     // Watched while the screen is open rather than read at the moment of the
     // tap. The record is kept alive but starts empty in a dealer session, so a
     // share fired before it lands would go out without the phone number the
     // customer is supposed to ring - which is most of the point of sharing.
     final business =
         ref.watch(businessSettingsControllerProvider).valueOrNull ??
-        fallbackShareBusiness;
+            fallbackShareBusiness;
 
     return DecoratedBox(
       decoration: const BoxDecoration(
@@ -626,9 +523,8 @@ class _IconAction extends StatelessWidget {
       tooltip: tooltip,
       style: IconButton.styleFrom(
         foregroundColor: isActive ? AppColors.primary : AppColors.textSecondary,
-        backgroundColor: isActive
-            ? AppColors.primaryTint
-            : AppColors.disabledFill,
+        backgroundColor:
+            isActive ? AppColors.primaryTint : AppColors.disabledFill,
         minimumSize: const Size.square(48),
         shape: const RoundedRectangleBorder(borderRadius: AppRadius.controlAll),
       ),

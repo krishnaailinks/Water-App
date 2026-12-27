@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../../../../core/extensions/build_context_x.dart';
 import '../../../../../core/theme/app_spacing.dart';
 import '../../../../../domain/models/product_lookup.dart';
+import '../../../../owner/reminders/domain/replacement_reminder.dart' show whatsappMobile;
 
 /// Clean modal dialog for editing a product registration.
 class EditRegistrationDialog extends StatefulWidget {
@@ -99,9 +101,18 @@ class _EditRegistrationDialogState extends State<EditRegistrationDialog> {
               const SizedBox(height: Spacing.x2),
               TextFormField(
                 controller: _phoneCtrl,
-                decoration: const InputDecoration(labelText: 'Customer Phone *'),
-                validator: (v) => v == null || v.trim().isEmpty ? 'Required' : null,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'Customer Phone *',
+                  errorMaxLines: 3,
+                ),
+                validator: (value) => whatsappMobile(value ?? '') == null
+                    ? context.l10n.reminderPhoneError
+                    : null,
               ),
+              const SizedBox(height: Spacing.x2),
+              Text(context.l10n.reminderRegistrationChanged,
+                  style: context.textTheme.bodySmall),
               const SizedBox(height: Spacing.x2),
               TextFormField(
                 controller: _cityCtrl,

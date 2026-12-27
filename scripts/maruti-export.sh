@@ -11,10 +11,11 @@
 #   export DATABASE_URL='postgresql://…'
 #   ./scripts/maruti-export.sh ~/maruti-backups
 #
-# Requires psql and pg_dump on PATH. See docs/BACKUP.md for the schedule, where
-# the files should end up, and the restore drill.
+# Requires psql and pg_dump on PATH. This partial report excludes Auth and
+# file contents. See HANDOVER.md for a full migration.
 
 set -euo pipefail
+umask 077
 
 : "${DATABASE_URL:?set DATABASE_URL to the project connection string}"
 
@@ -55,4 +56,4 @@ ls -la "$DEST" | grep "$STAMP"
 
 # A backup on the same disk as the database is not a backup, and a backup on
 # the developer's laptop is a backup that leaves when the developer does. Copy
-# $DEST somewhere the client controls — see docs/BACKUP.md.
+# $DEST somewhere the client controls — see HANDOVER.md.

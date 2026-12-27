@@ -14,15 +14,12 @@ import '../../../../core/errors/failure_presentation.dart';
 import '../../../../data/repositories/supabase_product_registration_repository.dart';
 import '../../../../data/repositories/supabase_warranty_claim_repository.dart';
 import '../../../../domain/models/product_lookup.dart';
+import 'widgets/unit_label_picker.dart';
 
 /// Screen for submitting a warranty or service claim on a physical RO unit.
 ///
-/// The user arrives here from:
-///   1. The Scanner tab "Claim / Warranty" action tile — which switches the
-///      scanner to MWS-SN mode and passes the scanned serial via [initialSerial].
-///   2. The Account screen, opening the form directly. The scan button inside
-///      the form pushes [AppRoutes.serialScanClaim] as a full-screen scanner
-///      route; the serial comes back via the URI query parameter 'serialNumber'.
+/// The scanner tab can prefill [initialSerial]. Opening the scanner from
+/// this form returns a serial to the existing form, preserving other entries.
 class WarrantyClaimScreen extends ConsumerStatefulWidget {
   /// Creates warranty claim screen.
   const WarrantyClaimScreen({
@@ -45,6 +42,7 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
   final _descriptionController = TextEditingController();
 
   String _selectedClaimType = 'Warranty Claim';
+  int _lookupId = 0;
   bool _isSearching = false;
   bool _isSubmitting = false;
   ProductLookup? _foundUnit;
@@ -66,7 +64,7 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
     if (widget.initialSerial != null &&
         widget.initialSerial!.trim().isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _lookupUnit(widget.initialSerial!.trim());
+        if (mounted) _lookupUnit(_serialController.text);
       });
     }
   }
@@ -79,9 +77,23 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
     super.dispose();
   }
 
+  // A late response for a previous scan must never attach the form to
+  // a different physical unit, even when the customer retypes the same code.
+  void _serialEdited(String _) {
+    _lookupId++;
+    if (_foundUnit != null || _isSearching || _searchError != null) {
+      setState(() {
+        _isSearching = false;
+        _foundUnit = null;
+        _searchError = null;
+      });
+    }
+  }
+
   Future<void> _lookupUnit(String serial) async {
     final clean = serial.trim().toUpperCase();
-    if (clean.isEmpty) return;
+    if (clean.isEmpty || _isSubmitting) return;
+    final requestId = ++_lookupId;
 
     setState(() {
       _isSearching = true;
@@ -90,16 +102,36 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
     });
 
     final repository = ref.read(productRegistrationRepositoryProvider);
-    final result = await repository.findProductByBarcode(clean);
+    final choice = await resolveUnitInput(
+      context,
+      repository,
+      clean,
+      isCurrent: () => requestId == _lookupId,
+    );
+    if (!mounted || requestId != _lookupId) return;
+    final serialNumber = choice.valueOrNull;
+    if (serialNumber == null) {
+      setState(() {
+        _isSearching = false;
+        _searchError = choice.failureOrNull?.message(context.l10n);
+      });
+      return;
+    }
+    // Keep this full, verified serial all the way through submission.
+    _serialController.text = serialNumber;
+    final result = await repository.findProductByBarcode(serialNumber);
 
-    if (!mounted) return;
+    if (!mounted || requestId != _lookupId) return;
 
     result.fold(
       onSuccess: (unit) {
         setState(() {
           _isSearching = false;
           if (unit != null) {
-            _foundUnit = unit;
+            _foundUnit = unit.copyWith(
+              unitId: serialNumber,
+              serialNumber: serialNumber,
+            );
           } else {
             _foundUnit = null;
             _searchError = 'No unit found for serial: $clean';
@@ -110,13 +142,14 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
         setState(() {
           _isSearching = false;
           _foundUnit = null;
-          _searchError = 'Failed to find unit: ${failure.toString()}';
+          _searchError = 'Failed to find unit: ${failure.message(context.l10n)}';
         });
       },
     );
   }
 
   Future<void> _submitClaim() async {
+    if (_isSubmitting || _isSearching) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     final unit = _foundUnit;
@@ -159,7 +192,10 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
 
   /// Opens the dedicated serial-scanner route configured for warranty claims.
   Future<void> _openSerialScanner() async {
-    await context.push<void>(AppRoutes.serialScanClaim);
+    final serial = await context.push<String>(AppRoutes.serialScanClaim);
+    if (!mounted || serial == null || serial.trim().isEmpty) return;
+    _serialController.text = serial;
+    await _lookupUnit(serial);
   }
 
   @override
@@ -189,18 +225,19 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
                             color: AppColors.primary,
                           ),
                           const SizedBox(width: Spacing.x2),
-                          Text(
-                            'Step 1 — Physical Unit',
-                            style: context.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
+                          Expanded(
+                            child: Text(
+                              'Step 1 — Physical Unit',
+                              style: context.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: Spacing.x1),
                       Text(
-                        'Scan the QR label on the machine (MWS-SN-...) '
-                        'or enter the serial manually.',
+                        unitInputHelp(context),
                         style: context.textTheme.bodySmall?.copyWith(
                           color: AppColors.textSecondary,
                         ),
@@ -211,7 +248,7 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
                       AppButton(
                         label: 'Scan Physical Unit QR',
                         icon: Icons.qr_code_scanner_rounded,
-                        onPressed: _isSearching ? null : _openSerialScanner,
+                        onPressed: _isSearching || _isSubmitting ? null : _openSerialScanner,
                       ),
 
                       const SizedBox(height: Spacing.x3),
@@ -223,11 +260,17 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
                           Expanded(
                             child: TextFormField(
                               controller: _serialController,
+                              enabled: !_isSubmitting,
+                              onChanged: _serialEdited,
                               textCapitalization: TextCapitalization.characters,
-                              decoration: const InputDecoration(
-                                labelText: 'Physical Unit Serial (MWS-SN-...)',
-                                hintText: 'e.g. MWS-SN-DOM-001001-K',
-                                prefixIcon: Icon(Icons.qr_code_2_rounded),
+                              textInputAction: TextInputAction.search,
+                              onFieldSubmitted: (value) {
+                                if (!_isSearching) _lookupUnit(value);
+                              },
+                              decoration: InputDecoration(
+                                labelText: unitInputLabel(context),
+                                hintText: '001',
+                                prefixIcon: const Icon(Icons.qr_code_2_rounded),
                               ),
                               validator: (value) {
                                 if (value == null || value.trim().isEmpty) {
@@ -241,11 +284,11 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
                           Padding(
                             padding: const EdgeInsets.only(top: 8),
                             child: IconButton.filled(
-                              onPressed: _isSearching
+                              onPressed: _isSearching || _isSubmitting
                                   ? null
                                   : () =>
                                       _lookupUnit(_serialController.text),
-                              icon: _isSearching
+                              icon: _isSearching && (ModalRoute.isCurrentOf(context) ?? true)
                                   ? const SizedBox(
                                       width: 18,
                                       height: 18,
@@ -373,7 +416,7 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
                           _WarrantyStatusBadge(
                             registration: _foundUnit!.registration!,
                           ),
-                        ] else ...<Widget>[
+                        ] else if (_foundUnit!.status != 'registered') ...<Widget>[
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: Spacing.x2, vertical: 4),
@@ -412,17 +455,20 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
                           const Icon(Icons.assignment_outlined,
                               color: AppColors.primary),
                           const SizedBox(width: Spacing.x2),
-                          Text(
-                            'Step 2 — Claim Details',
-                            style: context.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
+                          Expanded(
+                            child: Text(
+                              'Step 2 — Claim Details',
+                              style: context.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: Spacing.x3),
                       DropdownButtonFormField<String>(
-                        value: _selectedClaimType,
+                        initialValue: _selectedClaimType,
+                        isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'Claim Type',
                           prefixIcon: Icon(Icons.category_outlined),
@@ -430,7 +476,7 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
                         items: _claimTypes.map((String type) {
                           return DropdownMenuItem<String>(
                             value: type,
-                            child: Text(type),
+                            child: Text(type, maxLines: 1, overflow: TextOverflow.ellipsis),
                           );
                         }).toList(),
                         onChanged: (value) {
@@ -497,12 +543,12 @@ class _WarrantyClaimScreenState extends ConsumerState<WarrantyClaimScreen> {
 class _WarrantyStatusBadge extends StatelessWidget {
   const _WarrantyStatusBadge({required this.registration});
 
-  final dynamic registration; // UnitRegistration
+  final ProductRegistrationInfo registration;
 
   @override
   Widget build(BuildContext context) {
-    final isExpired = registration.isExpired as bool;
-    final endDate = registration.warrantyEndDate as DateTime;
+    final isExpired = registration.isExpired;
+    final endDate = registration.warrantyEndDate;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[

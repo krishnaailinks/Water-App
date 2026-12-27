@@ -225,9 +225,15 @@ class MoreScreen extends ConsumerWidget {
               ),
               _Row(
                 icon: Icons.app_registration_rounded,
-                label: 'Product Registrations',
-                subtitle: 'View registered RO units and customer warranties',
+                label: l10n.registrationListTitle,
+                subtitle: l10n.registrationListHint,
                 onTap: () => context.push(AppRoutes.ownerRegistrations),
+              ),
+              _Row(
+                icon: Icons.notifications_active_outlined,
+                label: l10n.remindersTitle,
+                subtitle: l10n.remindersSubtitle,
+                onTap: () => context.push(AppRoutes.ownerReminders),
               ),
               _Row(
                 icon: Icons.verified_outlined,

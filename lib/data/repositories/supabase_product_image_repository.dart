@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -60,7 +61,13 @@ class SupabaseProductImageRepository implements ProductImageRepository {
     try {
       onProgress?.call(0.05);
 
-      final compressed = await ImageCompressor.compress(file);
+      final owner = _client.auth.currentUser?.id;
+      if (owner == null) return const ResultFailure<String>(PermissionFailure());
+      // The picker can reuse file names. Give every version a new object key
+      // so replacing a photo never overwrites a file or reuses its cache key.
+      final name = _fileName();
+      final compressed = await ImageCompressor.compress(file,
+          targetPath: '${file.parent.path}/$name');
       if (compressed == null) {
         return const ResultFailure<String>(
           UnexpectedFailure(cause: 'Image could not be decoded'),
@@ -72,21 +79,24 @@ class SupabaseProductImageRepository implements ProductImageRepository {
       // to an indeterminate state here rather than inventing a percentage.
       onProgress?.call(0.5);
 
-      final owner = _client.auth.currentUser?.id ?? 'unknown';
       final path =
-          '$_temporaryPrefix/$owner/$sessionId/${_fileName(compressed)}';
+          '$_temporaryPrefix/$owner/$sessionId/$name';
 
-      await _client.storage
+      try {
+        await _client.storage
           .from(_bucket)
           .upload(
             path,
             compressed,
             fileOptions: const FileOptions(
               contentType: 'image/jpeg',
-              upsert: true,
+              upsert: false,
             ),
           );
 
+      } finally {
+        try { await compressed.delete(); } on FileSystemException { /* OS cache */ }
+      }
       onProgress?.call(1);
       return Success<String>(path);
     } on Object catch (error, stackTrace) {
@@ -101,31 +111,30 @@ class SupabaseProductImageRepository implements ProductImageRepository {
   ) async {
     try {
       final rows = <Map<String, dynamic>>[];
-
-      for (var index = 0; index < images.length; index++) {
-        final image = images[index];
+      final temporary = <String>[];
+      final bucket = _client.storage.from(_bucket);
+      for (final image in images) {
         var path = image.storagePath;
-
         if (image.isTemporary) {
-          path = '$_productPrefix/$productId/${path.split('/').last}';
-          await _client.storage.from(_bucket).move(image.storagePath, path);
+          // Retain temporary sources until the metadata transaction succeeds.
+          // A retry after a dropped response can safely reuse the same copy.
+          final target = '$_productPrefix/$productId/${path.split('/').last}';
+          try {
+            await bucket.copy(path, target);
+          } on StorageException catch (error) {
+            if (error.statusCode != '409' && error.error != 'Duplicate' &&
+                error.error != 'ResourceAlreadyExists') rethrow;
+            if (!await bucket.exists(target)) rethrow;
+          }
+          temporary.add(path);
+          path = target;
         }
-
-        rows.add(<String, dynamic>{
-          'product_id': productId,
-          'storage_path': path,
-          'sort_order': index,
-          'is_primary': image.isPrimary,
-        });
+        rows.add({'storage_path':path, 'is_primary':image.isPrimary});
       }
-
-      // Replacing wholesale keeps ordering and the single-primary index
-      // consistent without diffing two lists.
-      await _client.from('product_images').delete().eq('product_id', productId);
-      if (rows.isNotEmpty) {
-        await _client.from('product_images').insert(rows);
-      }
-
+      await _client.rpc<dynamic>('set_product_images', params: {
+        'p_product_id':productId, 'p_images':rows,
+      });
+      await discardTemporary(temporary);
       return const Success<void>(null);
     } on Object catch (error, stackTrace) {
       return ResultFailure<void>(_map(error, stackTrace));
@@ -243,9 +252,10 @@ class SupabaseProductImageRepository implements ProductImageRepository {
     }
   }
 
-  static String _fileName(File file) {
-    final segment = file.uri.pathSegments.last;
-    return segment.toLowerCase().endsWith('.jpg') ? segment : '$segment.jpg';
+  static String _fileName() {
+    final random = Random.secure();
+    final id = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2,'0')).join();
+    return 'mw_$id.jpg';
   }
 
   AppFailure _map(Object error, StackTrace stackTrace) {

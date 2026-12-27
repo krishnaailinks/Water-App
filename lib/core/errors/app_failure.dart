@@ -61,6 +61,15 @@ enum AuthFailureReason {
   /// Sign-up used an email that already has an account.
   emailAlreadyRegistered,
 
+  /// Sign-in requires the code emailed during registration.
+  emailNotConfirmed,
+
+  /// The signup code was rejected or has expired.
+  invalidSignupCode,
+
+  /// The hosted auth service has not enabled email confirmation.
+  confirmationDisabled,
+
   /// The refresh token was rejected; the user must sign in again.
   sessionExpired,
 

@@ -20,6 +20,7 @@ import '../../../../core/widgets/app_skeleton.dart';
 import '../../../../core/widgets/app_snackbar.dart';
 import '../../../../core/widgets/brand_wordmark.dart';
 import '../../../../data/cache/hive_catalogue_cache.dart';
+import '../../../../data/repositories/dealer_prices.dart';
 import '../../../../domain/enums/user_role.dart';
 import '../../../../domain/models/profile.dart';
 
@@ -29,6 +30,7 @@ import '../../../owner/settings/application/locale_controller.dart';
 import '../application/cache_status_controller.dart';
 import '../application/catalogue_controller.dart';
 import '../domain/dealer_experience.dart';
+import 'dealer_prices_screen.dart';
 
 
 /// The dealer's own account: who they are, how the app behaves, and the way
@@ -42,8 +44,7 @@ class DealerAccountScreen extends ConsumerWidget {
   /// Creates the account tab for one dealer role.
   const DealerAccountScreen({required this.experience, super.key});
 
-  /// Supplies the path of this role's change-password screen. Nothing else on
-  /// this screen differs between the two.
+  /// Supplies the path of this role's change-password screen.
   final DealerExperience experience;
 
   Future<void> _openLanguagePicker(BuildContext context, WidgetRef ref) async {
@@ -124,6 +125,7 @@ class DealerAccountScreen extends ConsumerWidget {
     final sessionAsync = ref.watch(sessionControllerProvider);
     final session = sessionAsync.valueOrNull;
     final profile = session is SessionSignedIn ? session.profile : null;
+    final dealer = approvedDealer(sessionAsync.asData?.value);
     final locale = ref.watch(localeControllerProvider);
 
     return Scaffold(
@@ -141,6 +143,17 @@ class DealerAccountScreen extends ConsumerWidget {
           const SizedBox(height: Spacing.x3),
           _Group(
             children: <Widget>[
+              if (!sessionAsync.isLoading && dealer != null)
+                _Row(
+                  icon: Icons.lock_outline_rounded,
+                  label: l10n.dealerMyPrices,
+                  subtitle: l10n.privateWholesalePrices,
+                  onTap: () => Navigator.of(context, rootNavigator: true).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => DealerPricesScreen(dealer: dealer),
+                    ),
+                  ),
+                ),
               _Row(
                 icon: Icons.support_rounded,
                 label: l10n.complaintsTitle,

@@ -766,11 +766,11 @@
   "@fieldMrpLabel": {
     "description": "Price field label."
   },
-  "fieldWholesaleLabel": "Wholesale price",
+  "fieldWholesaleLabel": "Wholesaler price",
   "@fieldWholesaleLabel": {
     "description": "Price field label."
   },
-  "fieldRetailLabel": "Retail price",
+  "fieldRetailLabel": "Retailer price",
   "@fieldRetailLabel": {
     "description": "Price field label."
   },
@@ -1448,11 +1448,11 @@
   "@dealerResetPassword": {
     "description": "Action that emails a reset link."
   },
-  "dealerResetPasswordTitle": "Send a reset link?",
+  "dealerResetPasswordTitle": "Send a password reset code?",
   "@dealerResetPasswordTitle": {
     "description": "Confirmation title."
   },
-  "dealerResetPasswordBody": "{firm} will get an email with a link to set a new password. You will not see the password.",
+  "dealerResetPasswordBody": "{firm} will receive an email code. Ask them to choose Forgot password and then I already have a code.",
   "@dealerResetPasswordBody": {
     "description": "Confirmation body.",
     "placeholders": {
@@ -1462,7 +1462,7 @@
       }
     }
   },
-  "dealerResetPasswordSent": "Reset link sent",
+  "dealerResetPasswordSent": "Password reset email requested",
   "@dealerResetPasswordSent": {
     "description": "Snackbar after sending a reset email."
   },
@@ -1662,7 +1662,7 @@
   "@moreExportCatalogue": {
     "description": "Row that exports the owner price list."
   },
-  "moreExportCatalogueHelp": "Both price columns. Do not share with dealers.",
+  "moreExportCatalogueHelp": "Includes private dealer prices. Keep this copy for the owner.",
   "@moreExportCatalogueHelp": {
     "description": "Subtitle warning about the owner export."
   },
@@ -2334,7 +2334,109 @@
   "scanFromGallery": "Scan from Gallery",
   "scanNoQrFound": "No QR code found in this image.",
   "scanMultipleQrFound": "Multiple QR codes found. Please select an image containing one QR code.",
-  "scanInvalidCode": "Invalid code."
+  "scanInvalidCode": "Invalid code.",
+  "customerPrice": "Customer price",
+  "customerPriceHelp": "Shown in the catalogue, shared messages and quotations. Leave blank to use MRP.",
+  "customerPriceMissing": "Enter a customer price or MRP.",
+  "customerPriceAboveMrp": "Customer price cannot exceed MRP.",
+  "askForPrice": "Ask for price",
+  "dealerMyPrices": "My prices",
+  "privateWholesalePrices": "Private wholesale prices",
+  "privatePricesHint": "Only you can see your rates here. Show the catalogue to customers.",
+  "privatePricesUnavailable": "Sign in with an approved wholesaler account to see your prices.",
+  "privatePricesLoadError": "Could not load your prices. Check your connection and try again.",
+  "remindersTitle": "Replacement reminders",
+  "remindersSubtitle": "Schedule WhatsApp messages for filters, nozzles and other parts.",
+  "reminderNew": "Add reminder",
+  "reminderEdit": "Edit reminder",
+  "reminderSave": "Schedule reminder",
+  "reminderSaved": "Reminder scheduled",
+  "reminderCancelTitle": "Cancel this reminder?",
+  "reminderKeep": "Keep it",
+  "reminderCancelled": "Cancelled",
+  "reminderPart": "Part to replace",
+  "reminderFilter": "Filter",
+  "reminderFilterTitle": "Filter change",
+  "reminderFilterAction": "Set filter reminder",
+  "reminderFilterPrompt": "Would the customer like a WhatsApp reminder to change the filter?",
+  "reminderAfterInstallation": "After installation, at 10 am IST",
+  "reminderFromToday": "From today, at 10 am IST",
+  "reminderTwoYears": "2 years",
+  "reminderPreset": "{months, plural, =1{1 month} other{{months} months}}",
+  "@reminderPreset": {
+    "placeholders": { "months": { "type": "int" } }
+  },
+  "reminderAutomation": "Automatic delivery requires WhatsApp to be enabled on the server.",
+  "reminderFilterDuplicate": "A filter reminder is already scheduled. Contact the admin to change or cancel it.",
+  "reminderFilterUnavailable": "Could not confirm the reminder. Check with the admin before trying again.",
+  "reminderFilterDenied": "You can only set a filter reminder for your own registrations with an approved wholesaler account.",
+  "reminderNozzle": "Nozzle",
+  "reminderMobile": "WhatsApp mobile number",
+  "reminderPhoneError": "Enter a valid Indian mobile number with 10 digits.",
+  "reminderSchedule": "Send once on WhatsApp",
+  "reminderDate": "Select a date",
+  "reminderTime": "Select a time",
+  "reminderTimeZone": "India time (IST) · UTC+05:30",
+  "reminderFuture": "Choose a future date and time in India.",
+  "reminderConsent": "The customer agreed to receive this replacement reminder on WhatsApp at this number.",
+  "reminderConsentError": "Confirm the customer’s permission before scheduling.",
+  "reminderSearch": "Search customer, phone, product or part",
+  "reminderEmpty": "No reminders yet",
+  "reminderEmptyHint": "Add a reminder here or start from a product registration to use the customer’s details.",
+  "reminderNoMatch": "No matching reminders",
+  "reminderNoMatchHint": "Change the search or status filter.",
+  "reminderActive": "Upcoming",
+  "reminderHistory": "History",
+  "reminderAttention": "Needs attention",
+  "reminderPending": "Scheduled",
+  "reminderLate": "Overdue",
+  "reminderSending": "Sending",
+  "reminderSent": "Accepted by WhatsApp",
+  "reminderFailed": "Send failed",
+  "reminderUnknown": "Status unknown",
+  "reminderCheck": "Check the WhatsApp send status before scheduling another message.",
+  "reminderDuplicate": "This reminder is already scheduled. Check the list before adding another.",
+  "reminderChanged": "This reminder changed or is no longer pending. Refresh the list.",
+  "reminderMissingRegistration": "The registration or customer details have changed. Refresh the registrations and try again.",
+  "reminderNotEnabled": "The reminder service is not set up yet. Contact the administrator.",
+  "reminderInvalid": "Check the customer details, part name, consent and scheduled time.",
+  "reminderOwnerOnly": "Only an approved owner can manage reminders.",
+  "reminderSaveError": "Could not confirm the change. Refresh the list before trying again.",
+  "reminderTextError": "Use one line with up to 100 characters.",
+  "reminderCancelAll": "Cancel all pending reminders for this number",
+  "reminderCancelAllConfirm": "Cancel all",
+  "reminderCancelOne": "Cancel one",
+  "reminderCancelDone": "Reminders cancelled",
+  "reminderCancelOneDone": "Reminder cancelled",
+  "formChooseCategory": "Choose a product category.",
+  "formCheckPrices": "Check the customer price or MRP and both dealer prices.",
+  "formCheckStock": "Enter a valid stock quantity of zero or more.",
+  "formPhotosRetry": "Product saved. The photos could not be updated. Tap Save to retry.",
+  "formDuplicateCode": "This product code is already in use. Choose another or leave it blank for a new product.",
+  "formCodeLocked": "This code is already on printed labels. Keep the original code.",
+  "formAutomaticCode": "Optional · Auto if blank",
+  "photosReplace": "Replace photo",
+  "photosReplaceFailed": "Photo upload failed. Your previous photo is still saved.",
+  "forgotPassword": "Forgot password?",
+  "resetTitle": "Reset password",
+  "recoveryEmailHelp": "Enter the email you use to sign in.",
+  "sendCode": "Email a code",
+  "alreadyHaveCode": "I already have a code",
+  "resendCode": "Send another code",
+  "codeLabel": "Verification code",
+  "resetSent": "If this email has an account, check its inbox and spam folder for the code.",
+  "resetReverify": "Check your email for a code to confirm this password change.",
+  "badCode": "The code is invalid or expired. Check it or request a new one.",
+  "resetComplete": "Password updated. Sign in with the new password.",
+  "passwordReuse": "Choose a different password from your current one.",
+  "passwordPolicy": "Use a stronger password with letters, numbers and symbols.",
+  "passwordLoginAgain": "Please sign in again or use Forgot password.",
+  "reminderRegistrationDeleted": "This also removes all reminders linked to this registration.",
+  "reminderRegistrationChanged": "Changing the customer’s name or mobile number cancels pending reminders for this registration. Confirm consent again to set new reminders.",
+  "reminderContactHelp": "To change the name or number, edit the registration first.",
+  "registerPurchase": "Register purchase",
+  "purchaseSaved": "Purchase registered",
+  "purchaseReminderPrompt": "Schedule a WhatsApp reminder to replace a filter, nozzle or another part?",
+  "registrationListTitle": "Product registrations",
+  "registrationListHint": "Manage warranties and replacement reminders"
 }
-
-
