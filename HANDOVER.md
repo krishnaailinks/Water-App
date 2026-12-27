@@ -27,6 +27,18 @@ After the attempt, revoke the specifically named export token in [Supabase accou
 
 A completed snapshot includes roles, schema, data, file copies and a private inventory with checksums. Stop if there is no inventory. Check the captured totals against the live project. This is the start of a rehearsal. It still requires an isolated restore, object verification and a second synchronization during the final write cutoff. Review the CLI instructions linked above for project-specific settings and objects outside the database export.
 
+## Verify and rehearse
+
+On the same private host, use the real snapshot directory path, with no symlinks. Run as the account that created it.
+
+```sh
+python3 -I scripts/verify_snapshot.py --summary-only /private/snapshot
+```
+
+The verifier checks file ownership and permissions, inventory and SQL counts, per-object sizes and checksums. A successful result only verifies the local copy. Compare it with the live inventory and record the cutoff. Never print SQL dumps, account details or keys.
+
+The database schema export omits service-managed schemas. Bootstrap compatible Auth and Storage versions in the isolated instance first. After the data import and migration 0036, run [restore_mobile_policies.sql](supabase/restore_mobile_policies.sql) as a database administrator on that isolated copy. It checks existing policies, storage privacy and the signup trigger, then adds missing definitions. Stop and investigate conflicts. Check that all three buckets exist. Preserve original ownership, timestamps and paths while transferring object contents through the Storage API. Verify the downloaded bytes from that API and compare all original records before enabling access.
+
 ## Legacy data checks
 
 Keep every storage object, including photos with no catalogue row. Treat registrations and claims without product links as existing records. Review them separately and preserve their unit IDs. Never infer a product link from a short suffix or automatically change a customer record during a restore.

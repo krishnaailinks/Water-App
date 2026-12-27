@@ -26,7 +26,12 @@ for (const scenario of (previous ? ['upgraded','fresh'] : ['fresh'])) {
     create schema storage;
     create table storage.buckets(id text primary key,name text,public boolean);
     create table storage.objects(bucket_id text,name text);
-    create function storage.foldername(text) returns text[] language sql immutable as $$select string_to_array($1,'/');$$;
+    create function storage.foldername(text) returns text[] language sql immutable as $$
+      select parts[1:cardinality(parts)-1] from (select string_to_array($1,'/') as parts) p;
+    $$;
+    alter table storage.objects enable row level security;
+    grant usage on schema storage to anon,authenticated;
+    grant select,insert,update,delete on storage.objects to anon,authenticated;
     alter default privileges in schema public grant all on tables to authenticated, anon;
  `,scenario+' auth and storage stubs')
  if(scenario==='upgraded'){
@@ -78,8 +83,50 @@ for (const scenario of (previous ? ['upgraded','fresh'] : ['fresh'])) {
  assert.equal((await c.query(`select count(*)::int as n from pg_catalog.pg_trigger
    where tgname='retain_custom_audit' and tgenabled='O'
      and tgrelid in ('public.scan_events'::regclass,'public.unit_registrations'::regclass)`)).rows[0].n,2)
+ await restoreMobile(c,scenario)
  await verify(c,scenario)
  await c.close()
+}
+
+async function restoreMobile(c,scenario) {
+  const script=sql(path+'restore_mobile_policies.sql')
+  const policies=async()=>(await c.query(`select * from pg_policies
+    where schemaname='storage' and tablename='objects' order by policyname`)).rows
+  const original=await policies()
+  assert.equal(original.length,11)
+  const before=await legacySnapshot(c)
+  const buckets=(await c.query('select * from storage.buckets order by id')).rows
+  // Model the omitted managed schemas. The upgrade branch already ran 0028.
+  if (scenario==='fresh') await c.exec('drop trigger on_auth_user_created on auth.users')
+  for (const {policyname} of original) await c.exec(`drop policy "${policyname}" on storage.objects`)
+  if (scenario==='fresh') {
+    await c.exec('alter table storage.objects disable row level security')
+    await assert.rejects(()=>c.exec(script),/Storage RLS is disabled/)
+    await c.exec('rollback; alter table storage.objects enable row level security')
+    await c.exec("update storage.buckets set public=true where id='complaint-attachments'")
+    await assert.rejects(()=>c.exec(script),/Unexpected mobile bucket visibility/)
+    await c.exec("rollback; update storage.buckets set public=false where id='complaint-attachments'")
+    await c.exec('create trigger on_auth_user_created before insert on auth.users for each row execute function public.handle_new_user()')
+    await assert.rejects(()=>c.exec(script),/Unexpected profile trigger/)
+    await c.exec('rollback; drop trigger on_auth_user_created on auth.users')
+  }
+  await run(c,script,'isolated mobile restore')
+  assert.deepEqual(await policies(),original)
+  const identities=async()=>(await c.query(`select oid from pg_policy where polrelid='storage.objects'::regclass
+    union all select oid from pg_trigger where tgrelid='auth.users'::regclass order by oid`)).rows
+  const first=await identities()
+  await run(c,script,'mobile restore retry')
+  assert.deepEqual(await identities(),first)
+  await c.exec('create policy fail_open on storage.objects using (true)')
+  await assert.rejects(()=>c.exec(script),/Conflicting storage policies/)
+  await c.exec('rollback; drop policy fail_open on storage.objects')
+  await c.exec('alter policy product_images_read on storage.objects using (true)')
+  await assert.rejects(()=>c.exec(script),/Conflicting storage policies/)
+  await c.exec('rollback; drop policy product_images_read on storage.objects')
+  await run(c,script,'restore missing policy only')
+  assert.deepEqual(await policies(),original)
+  assert.deepEqual(await legacySnapshot(c),before)
+  assert.deepEqual((await c.query('select * from storage.buckets order by id')).rows,buckets)
 }
 
 async function installLegacyTriggers(c) {
@@ -162,6 +209,8 @@ async function verify(c,scenario){
  assert.deepEqual(await get('select role,status,gst_number,address from profiles where id=$1',owner),[{role:'retailer',status:'approved',gst_number:'Tax',address:'A'}])
  assert.equal(await first('select status from profiles where id=$1',wholesaler),'pending')
  await get("update profiles set role='owner', status='approved', approved_at=now() where id=$1",owner)
+ await verifyStorage({get,first,denied,asUser,owner,retailer,other,wholesaler})
+ await c.exec("reset role; reset app.test_uid")
  const product=await first("insert into products(product_code,name,category,wholesale_price,retail_price) values('TEST','Test','domestic',1,2) returning id")
  await get("insert into product_qr_labels(product_id,qr_code,sequence_number) values($1,'TEST-998',998)",product)
  const query='select lookup_product_by_barcode($1)'
@@ -241,6 +290,47 @@ async function verify(c,scenario){
  console.log(scenario,'all assertions passed')
 }
 
+async function verifyStorage({get,first,denied,asUser,owner,retailer,other,wholesaler}) {
+  const upload='insert into storage.objects(bucket_id,name) values ($1,$2)'
+  const visible=async(name)=>first('select exists(select 1 from storage.objects where name=$1)',name)
+  const remove='delete from storage.objects where name=$1 returning name'
+  const update='update storage.objects set name=$1 where name=$1 returning name'
+  const photo='products/fixture/front.jpg', banner='banners/fixture.jpg'
+  await asUser(owner)
+  await get(upload,'product-images',photo)
+  await get(upload,'dashboard-banners',banner)
+  await denied(upload,'unrelated','other.jpg')
+  await asUser(retailer)
+  const id=await first(`insert into public.complaints(user_id,subject,category,description,contact_phone)
+    values ($1,'Service','other','Fixture','1') returning id`,retailer)
+  const file=id+'/photo-0.jpg'
+  await get(upload,'complaint-attachments',file)
+  await denied(upload,'complaint-attachments',id)
+  assert.equal(await visible(file),true)
+  assert.deepEqual(await get(update,file),[])
+  for (const user of [other,wholesaler,null]) {
+    await asUser(user)
+    assert.equal(await visible(photo),user!==wholesaler)
+    assert.equal(await visible(banner),true)
+    assert.equal(await visible(file),false)
+    await denied(upload,'complaint-attachments',id+'/photo-1.jpg')
+    await denied(upload,'product-images','products/fixture/extra.jpg')
+    await denied(upload,'dashboard-banners','banners/extra.jpg')
+    for (const name of [photo,banner,file]) {
+      assert.deepEqual(await get(update,name),[])
+      assert.deepEqual(await get(remove,name),[])
+    }
+  }
+  await asUser(owner)
+  assert.equal(await visible(file),true)
+  for (const name of [photo,banner]) {
+    assert.equal(await first(update,name),name)
+    assert.equal(await first(remove,name),name)
+  }
+  await asUser(retailer)
+  assert.equal(await first(remove,file),file)
+}
+
 async function verifyCatalogue({c, get, first, denied, asUser, owner, retailer, wholesaler, other, product}) {
   const insert = `insert into products(name,model_number,category,mrp,customer_price,wholesale_price,retail_price)
     values ('Premium RO','Model A','domestic',11999,10500,7000,8500) returning id,product_code`
@@ -308,10 +398,7 @@ async function verifyCatalogue({c, get, first, denied, asUser, owner, retailer, 
   const back = 'products/'+ro+'/back-2.jpg'
   const photos = [{storage_path:back,is_primary:false},{storage_path:front,is_primary:true}]
   const images = photos.map((item,sort_order)=>({...item,sort_order}))
-  // Stand in for Storage. Only the database administrator may seed this fixture.
-  await c.exec('reset role')
   await get("insert into storage.objects(bucket_id,name) values ('product-images',$1),('product-images',$2)",front,back)
-  await asUser(owner)
   await get(updateGallery,ro,JSON.stringify(photos))
   assert.deepEqual(await get(gallery,ro),images)
   const before = await get('select * from product_images where product_id=$1 order by sort_order',ro)
