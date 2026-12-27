@@ -1497,6 +1497,8 @@ as $$
 declare
   v_claim record;
   v_prod  record;
+  v_serial text;
+  v_product_id uuid;
   v_user  record;
   v_reg   record;
   v_res   jsonb;
@@ -1506,24 +1508,34 @@ begin
     and (public.is_owner() or (public.is_approved() and c.user_id = auth.uid()));
   if not found then return null; end if;
 
+  -- Retain the saved product. For an unlinked claim, only use a single
+  -- exact match. A batch prefix can belong to a different product.
+  v_serial := nullif(upper(btrim(v_claim.unit_id)), '');
+  v_product_id := v_claim.product_id;
+  if v_product_id is null and v_serial is not null then
+    select (array_agg(matches.product_id))[1] into v_product_id
+    from (
+      select q.product_id from public.product_qr_labels q
+       where upper(btrim(q.qr_code)) = v_serial
+      union
+      select p.id from public.products p
+       where upper(btrim(p.product_code)) = v_serial
+          or upper(btrim(p.model_number)) = v_serial
+          or upper(p.id::text) = v_serial
+    ) matches
+    having count(*) = 1;
+  end if;
+
   select p.id, p.name, p.model_number, p.product_code, p.category, p.description
   into v_prod from public.products p
-  where p.id = v_claim.product_id
-     or upper(p.product_code) = upper(v_claim.unit_id)
-     or upper(p.model_number) = upper(v_claim.unit_id)
-     or p.id::text = v_claim.unit_id
-     or (length(p.product_code) >= 3 and upper(v_claim.unit_id) like (upper(p.product_code) || '-%'))
-     or (p.specifications->'_label_tracker'->>'prefix' is not null
-         and upper(v_claim.unit_id) like (upper(p.specifications->'_label_tracker'->>'prefix') || '%'))
-  order by (p.id = v_claim.product_id) desc nulls last, length(p.product_code) desc, p.id
-  limit 1;
+  where p.id = v_product_id;
 
   select pr.full_name, pr.phone, pr.firm_name, pr.role
   into v_user from public.profiles pr where pr.id = v_claim.user_id;
 
   select r.* into v_reg from public.unit_registrations r
-  where upper(trim(r.unit_id)) = upper(trim(v_claim.unit_id))
-    and (r.product_id is null or v_claim.product_id is null or r.product_id = v_claim.product_id)
+  where upper(btrim(r.unit_id)) = v_serial
+    and (r.product_id is null or r.product_id = v_product_id)
     and (public.is_owner() or (public.is_approved() and r.registered_by = auth.uid()))
   order by r.created_at desc, r.id desc
   limit 1;

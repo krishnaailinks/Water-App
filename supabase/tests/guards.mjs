@@ -38,7 +38,7 @@ for (const scenario of (previous ? ['upgraded','fresh'] : ['fresh'])) {
     await run(c,sql(previous),'old schema')
     // Simulate a legacy permissive policy left in a deployed project.
     await c.exec('create policy legacy_access on public.products for all using (true) with check (true)')
-    const files=list(path+'migrations/').filter(n=>/^00(28|29|30|31|32|33|34|35|36)_.*[.]sql$/.test(n)).sort()
+    const files=list(path+'migrations/').filter(n=>/^00(28|29|30|31|32|33|34|35|36|37)_.*[.]sql$/.test(n)).sort()
     let before
     for(const n of files) {
       if (n.startsWith('0032_')) before = await seedLegacyData(c)
@@ -60,9 +60,8 @@ for (const scenario of (previous ? ['upgraded','fresh'] : ['fresh'])) {
           values ('UNAUTHORIZED','Test','domestic',0,0)`),e=>e.code==='42501')
         await c.exec('rollback')
       }
-      if (n.startsWith('0035_')) await run(c,sql(path+'migrations/'+n),'0035 reapplication')
+      if (/^003[5-7]_/.test(n)) await run(c,sql(path+'migrations/'+n),n+' reapplication')
     }
-    await run(c,sql(path+'migrations/'+files.at(-1)),'0036 reapplication')
     assert.deepEqual(await legacySnapshot(c),before.rows)
     const after=await preflight(c)
     for (const [key,value] of Object.entries(before.counts)) {
@@ -271,6 +270,31 @@ async function verify(c,scenario){
  await asUser(owner)
  assert.equal((await first(query,'TEST-1000')).registration.id,reg)
  assert.equal((await first(detail,unrelated)).registration.id,reg)
+ // A printed batch can use another product's prefix. Resolve only
+ // unambiguous exact matches and never write inferred IDs into old claims.
+ await c.exec('begin')
+ await get(`update products set specifications='{"_label_tracker":{"prefix":"BATCH"}}',
+   model_number='Shared model' where id=$1`,product)
+ await get("update products set model_number='Shared model' where id=$1",another)
+ await asUser(retailer)
+ for (const [serial,expected] of [
+   [' test-1003 ',another], ['TEST-404',null], ['BATCH99',null],
+   ['shared model',null], ['two',another], [product.toUpperCase(),product], [' ',null],
+ ]) {
+   const id=await first(claim,retailer,serial,null)
+   const result=await first(detail,id)
+   assert.equal(result.product_id,expected,serial)
+   assert.equal(result.serial_number,serial)
+   assert.equal(await first('select product_id from warranty_claims where id=$1',id),null)
+ }
+ const saved=await first(claim,retailer,'TEST-1000',another)
+ assert.equal((await first(detail,saved)).product_id,another)
+ assert.equal((await first(detail,saved)).registration,null)
+ const unlinked=await first(claim,retailer,'TEST-1000',null)
+ assert.equal((await first(detail,unlinked)).registration.id,reg)
+ await asUser(other)
+ assert.equal(await first(detail,unlinked),null)
+ await c.exec('rollback')
  await verifyStock({get,first,denied,asUser,owner,retailer,registration})
  await asUser(owner)
  await get('select suspend_dealer($1)',retailer)

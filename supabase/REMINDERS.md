@@ -17,7 +17,7 @@ The app can save a queue entry while the worker is disabled. Verify the target p
 
 ## Configure the client's account
 
-1. Start on an isolated Supabase project. Use the fresh master schema or apply [0032](migrations/0032_replacement_reminders.sql), [0033](migrations/0033_catalogue_and_product_fixes.sql), [0034](migrations/0034_stock_and_unit_codes.sql), [0035](migrations/0035_wholesale_prices_and_filter_reminders.sql) and [0036](migrations/0036_remove_legacy_stock_triggers.sql) in order after 0031. Migration 0035 restricts the price view, adds the image path and enables registration-linked filter scheduling. Confirm owners and approved wholesalers before activating any scheduler.
+1. Start on an isolated Supabase project. Use the fresh master schema or apply [0032](migrations/0032_replacement_reminders.sql), [0033](migrations/0033_catalogue_and_product_fixes.sql), [0034](migrations/0034_stock_and_unit_codes.sql), [0035](migrations/0035_wholesale_prices_and_filter_reminders.sql), [0036](migrations/0036_remove_legacy_stock_triggers.sql) and [0037](migrations/0037_exact_warranty_links.sql) in order after 0031. Migration 0035 restricts the price view, adds the image path and enables registration-linked filter scheduling. Confirm owners and approved wholesalers before activating any scheduler.
 2. Register the client's WhatsApp Business sender and arrange a monitored inbox for replies. Use its phone number ID, its access token with WhatsApp messaging permission and an API version supported by that Meta app.
 3. Submit a service reminder template for approval in WhatsApp Manager. Use three numbered body parameters in this order — customer name, product name and part name. The worker uses one approved language per deployment. An example follows.
 
