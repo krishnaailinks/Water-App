@@ -427,6 +427,23 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
     }
   }
 
+  // The original table has no end-date column. Other installations use a
+  // generated column or require the client to supply the date.
+  static bool _rejectsWarrantyEndDate(PostgrestException error) {
+    final message = error.message;
+    return switch (error.code) {
+      'PGRST204' => message.contains(
+          "'warranty_end_date' column of 'unit_registrations'",
+        ),
+      '42703' => message.contains(
+            'column "warranty_end_date" of relation "unit_registrations" does not exist',
+          ) ||
+          message == 'column "warranty_end_date" does not exist',
+      '428C9' => message.contains('column "warranty_end_date"'),
+      _ => false,
+    };
+  }
+
   @override
   Future<Result<ProductRegistrationInfo>> registerUnit({
     required String unitId,
@@ -494,9 +511,8 @@ class SupabaseProductRegistrationRepository implements ProductRegistrationReposi
       try {
         res = await insert();
       } on PostgrestException catch (error) {
-        // Older installations compute this field in a generated column.
         // Only retry an explicit database rejection, never a lost response.
-        if (error.code != '428C9' || !error.message.contains('warranty_end_date')) rethrow;
+        if (!_rejectsWarrantyEndDate(error)) rethrow;
         insertData.remove('warranty_end_date');
         res = await insert();
       }

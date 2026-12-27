@@ -1,5 +1,5 @@
--- Run with a database administrator on the existing Maruti database (0031
--- or later) and the restored destination. Only aggregate counts are returned.
+-- Run with a database administrator on the existing Maruti database with the
+-- legacy tables and on the restored destination. Only aggregate counts are returned.
 -- Compare both at the same write cutoff. Reconcile mismatches and verify the
 -- actual storage files separately before switching traffic. The feature flags
 -- below check for objects, not proof that a migration completed successfully.
@@ -35,6 +35,10 @@ union all select 'missing_serials', count(*) from public.unit_registrations wher
 union all select 'registrations_without_product', count(*) from public.unit_registrations where product_id is null
 union all select 'repeated_serials', count(*) from serials where registrations > 1
 union all select 'warranty_claims', count(*) from public.warranty_claims
+union all select 'claims_without_product', count(*) from public.warranty_claims where product_id is null
+union all select 'product_files_without_catalogue_link', count(*) from storage.objects o
+  where o.bucket_id='product-images' and not exists
+    (select from public.product_images i where i.storage_path=o.name)
 union all select 'unit_services', count(*) from public.unit_services
 union all select 'complaints', count(*) from public.complaints
 union all select 'complaint_messages', count(*) from public.complaint_messages
@@ -54,5 +58,10 @@ union all select 'has_0033_price', count(*) from information_schema.columns
 union all select 'has_0034_stock', (to_regprocedure('public.add_product_stock(uuid,text,integer,uuid)') is not null)::int
 union all select 'has_0035_filter', (to_regprocedure(
   'public.schedule_registration_filter(uuid,uuid,text,text,text,timestamptz,boolean)') is not null)::int
+-- Expected to reach zero only after removing the obsolete triggers in 0036.
+union all select 'legacy_stock_triggers', count(*) from pg_catalog.pg_trigger
+  where not tgisinternal and (
+    (tgrelid='public.scan_events'::regclass and tgname='tr_decrement_stock_on_scan') or
+    (tgrelid='public.unit_registrations'::regclass and tgname='tr_decrement_stock_on_registration'))
 order by metric;
 commit;

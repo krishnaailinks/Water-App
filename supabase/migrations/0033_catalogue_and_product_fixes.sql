@@ -48,10 +48,12 @@ grant select on public.dealer_prices_view to authenticated;
 
 drop policy if exists products_select on public.products;
 create policy products_select on public.products for select to authenticated using (public.is_owner());
--- Also enforce the owner check when upgrading databases with additional old permissive policies.
+-- Enforce owner access even if legacy permissive policies remain in place.
+alter table public.products enable row level security;
 drop policy if exists products_owner_read_only on public.products;
-create policy products_owner_read_only on public.products as restrictive for select
-  to anon, authenticated using (public.is_owner());
+drop policy if exists products_owner_guard on public.products;
+create policy products_owner_guard on public.products as restrictive for all
+  to anon, authenticated using (public.is_owner()) with check (public.is_owner());
 revoke all on public.products from public, anon, authenticated;
 grant select, insert, update, delete on public.products to authenticated;
 

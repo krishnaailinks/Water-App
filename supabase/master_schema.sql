@@ -1,7 +1,7 @@
 -- =============================================================================
 -- MARUTI WATER SOLUTION — MASTER SCHEMA
 -- =============================================================================
--- Consolidated schema for fresh projects through 0035. For upgrades, run migrations
+-- Consolidated schema for fresh projects through 0036. For upgrades, run migrations
 -- in order after verifying a full backup and rehearsing on an isolated restore.
 -- Do not use this fresh-install script to upgrade an existing database.
 --
@@ -754,12 +754,13 @@ drop policy if exists products_owner_insert on public.products;
 drop policy if exists products_owner_update on public.products;
 drop policy if exists products_owner_delete on public.products;
 
-drop policy if exists products_select on public.products;
 create policy products_select on public.products for select to authenticated using (public.is_owner());
--- Also enforce the owner check when upgrading databases with additional old permissive policies.
+-- Enforce owner access even if legacy permissive policies remain in place.
+alter table public.products enable row level security;
 drop policy if exists products_owner_read_only on public.products;
-create policy products_owner_read_only on public.products as restrictive for select
-  to anon, authenticated using (public.is_owner());
+drop policy if exists products_owner_guard on public.products;
+create policy products_owner_guard on public.products as restrictive for all
+  to anon, authenticated using (public.is_owner()) with check (public.is_owner());
 revoke all on public.products from public, anon, authenticated;
 grant select, insert, update, delete on public.products to authenticated;
 
@@ -2267,4 +2268,11 @@ revoke all on function public.schedule_registration_filter(uuid,uuid,text,text,t
   from public, anon, authenticated;
 grant execute on function public.schedule_registration_filter(uuid,uuid,text,text,text,timestamptz,boolean)
   to authenticated;
+commit;
+
+-- 0036 | Remove only the legacy automatic stock adjustments.
+begin;
+set local lock_timeout = '5s';
+drop trigger if exists tr_decrement_stock_on_scan on public.scan_events;
+drop trigger if exists tr_decrement_stock_on_registration on public.unit_registrations;
 commit;

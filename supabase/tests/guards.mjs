@@ -32,11 +32,17 @@ for (const scenario of (previous ? ['upgraded','fresh'] : ['fresh'])) {
  if(scenario==='upgraded'){
     await run(c,sql(previous),'old schema')
     // Simulate a legacy permissive policy left in a deployed project.
-    await c.exec('create policy legacy_read on public.products for select using (true)')
-    const files=list(path+'migrations/').filter(n=>/^00(28|29|30|31|32|33|34|35)_.*[.]sql$/.test(n)).sort()
+    await c.exec('create policy legacy_access on public.products for all using (true) with check (true)')
+    const files=list(path+'migrations/').filter(n=>/^00(28|29|30|31|32|33|34|35|36)_.*[.]sql$/.test(n)).sort()
     let before
     for(const n of files) {
       if (n.startsWith('0032_')) before = await seedLegacyData(c)
+      if (n.startsWith('0036_')) {
+        // Simulate a database already running the previous 0033 SELECT-only guard.
+        await c.exec(`drop policy products_owner_guard on public.products;
+          create policy products_owner_read_only on public.products as restrictive
+          for select to authenticated,anon using (public.is_owner())`)
+      }
       await run(c,sql(path+'migrations/'+n),n)
       if (n.startsWith('0033_')) {
         // A paused upgrade must not expose private cost columns to the retailer.
@@ -45,26 +51,53 @@ for (const scenario of (previous ? ['upgraded','fresh'] : ['fresh'])) {
         assert.equal((await c.query('select is_approved() as ok')).rows[0].ok,true)
         assert.deepEqual((await c.query('select * from dealer_prices_view')).rows,[])
         assert.deepEqual((await c.query('select wholesale_price,retail_price from products')).rows,[])
+        await assert.rejects(()=>c.query(`insert into products(product_code,name,category,wholesale_price,retail_price)
+          values ('UNAUTHORIZED','Test','domestic',0,0)`),e=>e.code==='42501')
         await c.exec('rollback')
       }
+      if (n.startsWith('0035_')) await run(c,sql(path+'migrations/'+n),'0035 reapplication')
     }
-    await run(c,sql(path+'migrations/'+files.at(-1)),'0035 reapplication')
+    await run(c,sql(path+'migrations/'+files.at(-1)),'0036 reapplication')
     assert.deepEqual(await legacySnapshot(c),before.rows)
     const after=await preflight(c)
     for (const [key,value] of Object.entries(before.counts)) {
-      assert.equal(after[key],key.startsWith('has_')?1:value,key)
+      const expected=key==='legacy_stock_triggers'?0:key.startsWith('has_')?1:value
+      assert.equal(after[key],expected,key)
     }
     // Keep the historic account out of the dealer-count tests below.
     await c.query("update public.profiles set role='owner' where id=$1",[before.user])
     console.log('Legacy records, images, stock, warranty, account and preflight comparison passed')
  }else{
     await run(c,sql(path+'master_schema.sql'),'new schema')
+    await installLegacyTriggers(c)
     await run(c,sql(path+'master_schema.sql'),'new schema repeated')
     await run(c,sql(path+'fix_permissions.sql'),'permissions script')
     assert.equal((await preflight(c)).has_0035_filter,1)
  }
+ assert.equal((await preflight(c)).legacy_stock_triggers,0)
+ assert.equal((await c.query(`select count(*)::int as n from pg_catalog.pg_trigger
+   where tgname='retain_custom_audit' and tgenabled='O'
+     and tgrelid in ('public.scan_events'::regclass,'public.unit_registrations'::regclass)`)).rows[0].n,2)
  await verify(c,scenario)
  await c.close()
+}
+
+async function installLegacyTriggers(c) {
+  await c.exec(`
+    create function public.legacy_stock() returns trigger language plpgsql security definer as $$
+    begin
+      update public.products set stock_quantity=greatest(stock_quantity-1,0) where id=new.product_id;
+      return new;
+    end $$;
+    create trigger tr_decrement_stock_on_scan after insert on public.scan_events
+      for each row execute function public.legacy_stock();
+    create trigger tr_decrement_stock_on_registration after insert on public.unit_registrations
+      for each row execute function public.legacy_stock();
+    create function public.legacy_audit() returns trigger language plpgsql as $$begin return new; end $$;
+    create trigger retain_custom_audit after insert on public.scan_events for each row execute function public.legacy_audit();
+    create trigger retain_custom_audit after insert on public.unit_registrations for each row execute function public.legacy_audit();
+  `)
+  assert.equal((await preflight(c)).legacy_stock_triggers,2)
 }
 
 async function preflight(c) {
@@ -75,7 +108,7 @@ async function preflight(c) {
 
 async function legacySnapshot(c) {
   const tables=['auth.users','auth.identities','profiles','product_qr_labels','unit_registrations',
-    'product_images','storage.objects','warranty_claims','products']
+    'product_images','storage.objects','warranty_claims','products','scan_events']
   const rows={}
   for (const table of tables) {
     const entry=table==='products'?"to_jsonb(t) - 'customer_price'":'to_jsonb(t)'
@@ -99,7 +132,15 @@ async function seedLegacyData(c) {
     from (values ('OLD-510'), (null)) t(serial)`,[product,user])
   await c.query(`insert into warranty_claims(user_id,unit_id,product_id,claim_type,description,contact_phone)
     values ($1,'OLD-510',$2,'other','Legacy claim','0000000000')`,[user,product])
+  await c.query("insert into scan_events(product_id,scanned_by,source,scanned_at) values($1,$2,'manual',now()-interval '365 days')",[product,user])
+  await c.exec("insert into storage.objects values('product-images','unlinked.png')")
+  await c.query("update unit_registrations set product_id=null where unit_id='OLD-510'")
+  await c.query("update warranty_claims set product_id=null where unit_id='OLD-510'")
+  await installLegacyTriggers(c)
   const counts=await preflight(c)
+  assert.equal(counts.registrations_without_product,1)
+  assert.equal(counts.claims_without_product,1)
+  assert.equal(counts.product_files_without_catalogue_link,1)
   assert.equal(counts.stock_units,17)
   assert.equal(counts.missing_serials,1)
   assert.equal(counts.missing_storage_metadata,0)

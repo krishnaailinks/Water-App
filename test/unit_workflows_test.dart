@@ -226,20 +226,20 @@ void main() {
     expect(result.valueOrNull!.map((item) => item.productCode), ['RO', 'RO']);
   });
 
-  test(
-      'registration carries the RPC product ID and uses the final calendar day',
-      () async {
-    final payloads = <Map<String, dynamic>>[];
+  Future<Result<ProductRegistrationInfo>> register(
+    List<Map<String, dynamic>> payloads, {
+    http.Response Function()? rejectInsert,
+  }) async {
     final client = _client((request) {
       if (request.url.path.endsWith('lookup_product_by_barcode'))
         return _json(_unit);
       final body = jsonDecode(request.body) as Map<String, dynamic>;
       payloads.add(body);
+      if (rejectInsert != null && payloads.length == 1) return rejectInsert();
       return _json({...body, 'id': _id}, 201);
     });
     await _signInFixture(client);
-    final result =
-        await SupabaseProductRegistrationRepository(client).registerUnit(
+    return SupabaseProductRegistrationRepository(client).registerUnit(
       unitId: _serial,
       customerName: 'Fixture',
       customerPhone: '0000000000',
@@ -247,10 +247,75 @@ void main() {
       installationDate: DateTime(2024, 1, 31),
       warrantyMonths: 1,
     );
+  }
+
+  test(
+      'registration carries the RPC product ID and uses the final calendar day',
+      () async {
+    final payloads = <Map<String, dynamic>>[];
+    final result = await register(payloads);
     expect(result.isSuccess, isTrue);
     expect(payloads.single['product_id'], _product);
     expect(payloads.single['warranty_end_date'], '2024-02-29');
     expect(payloads.single['unit_id'], _serial);
+  });
+
+  for (final (code, message) in [
+    (
+      'PGRST204',
+      "Could not find the 'warranty_end_date' column of 'unit_registrations' in the schema cache",
+    ),
+    (
+      '42703',
+      'column "warranty_end_date" of relation "unit_registrations" does not exist',
+    ),
+    (
+      '428C9',
+      'cannot insert a non-DEFAULT value into column "warranty_end_date"'
+    ),
+  ]) {
+    test('registration omits only the rejected end date after $code', () async {
+      final payloads = <Map<String, dynamic>>[];
+      final result = await register(
+        payloads,
+        rejectInsert: () => _json({'code': code, 'message': message}, 400),
+      );
+      expect(payloads, hasLength(2));
+      expect(payloads.first['warranty_end_date'], '2024-02-29');
+      expect(payloads.last, {...payloads.first}..remove('warranty_end_date'));
+      expect(result.valueOrNull?.warrantyEndDate, DateTime(2024, 2, 29));
+    });
+  }
+
+  test('unrelated insert failures and lost responses never retry registration',
+      () async {
+    for (final rejection in [
+      () => _json({
+            'code': 'PGRST204',
+            'message':
+                "Could not find the 'seller_name' column of 'unit_registrations' in the schema cache",
+          }, 400),
+      () => _json({
+            'code': '42703',
+            'message':
+                'column "warranty_end_date" of relation "other_table" does not exist',
+          }, 400),
+      () => _json({
+            'code': '428C9',
+            'message':
+                'cannot insert a non-DEFAULT value into column "old_warranty_end_date"',
+          }, 400),
+      () => _json({
+            'code': '42501',
+            'message': 'permission denied for column "warranty_end_date"',
+          }, 403),
+      () => throw http.ClientException('connection lost'),
+    ]) {
+      final payloads = <Map<String, dynamic>>[];
+      final result = await register(payloads, rejectInsert: rejection);
+      expect(result.isSuccess, isFalse);
+      expect(payloads, hasLength(1));
+    }
   });
 
   test('failed registration, claim and product writes cannot report success',
