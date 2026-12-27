@@ -13,6 +13,20 @@ The application upgrade and the database switch are separate operations. The pre
 7. Plan one authoritative writer. Before cutover, either synchronize changes continuously or arrange a maintenance window, stop writes on the old service and take a final incremental copy. Include changes to user accounts, files and records. Check counts and contents again. Keep old clients from writing to a divergent copy. Provide an upgrade path for old versions. Retain the old database and backups. If reverting after writes on the new service, reconcile them first.
 8. Set the approved mobile URL and public key in the local production configuration. Test the signed bundle through Play internal testing before a staged rollout. Monitor sign-in, image access, registrations, stock and duplicate reminders.
 
+## Collect a private source snapshot
+
+When a full export is unavailable, use a private interactive Linux terminal on the destination server with Docker, Python 3 and a protected disk. Run the following from the checked-out source, with the verified project reference in place of PROJECT_REF.
+
+```sh
+python3 scripts/snapshot_mobile.py PROJECT_REF
+```
+
+This helper uses the official Supabase CLI 3.8.0 in a temporary directory and verifies the downloaded archive against its published SHA-256 digest. Follow the CLI sign-in link yourself. Enter its code only in the original terminal. The CLI may create a temporary database login. It may also need to download its PostgreSQL Docker image. If the project cannot issue a temporary login, stop and use the owner's private export procedure. Do not reset any production credentials.
+
+After the attempt, revoke the specifically named export token in [Supabase account settings](https://supabase.com/dashboard/account/tokens). The helper removes its local temporary directory. Treat the resulting directory under the operator's private `maruti-private` folder as sensitive, including any partial output. Do not attach the directory to a chat, email, issue or repository.
+
+A completed snapshot includes roles, schema, data, file copies and a private inventory with checksums. Stop if there is no inventory. Check the captured totals against the live project. This is the start of a rehearsal. It still requires an isolated restore, object verification and a second synchronization during the final write cutoff. Review the CLI instructions linked above for project-specific settings and objects outside the database export.
+
 ## Legacy data checks
 
 Keep every storage object, including photos with no catalogue row. Treat registrations and claims without product links as existing records. Review them separately and preserve their unit IDs. Never infer a product link from a short suffix or automatically change a customer record during a restore.
