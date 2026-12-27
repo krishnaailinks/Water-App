@@ -1,5 +1,5 @@
 -- Isolated Supabase restore only. Run as the database administrator
--- after importing the data and applying 0031 through 0037. Managed schemas
+-- after importing the data and applying 0031 through 0038. Managed schemas
 -- were omitted from the schema dump. Never replay master_schema.sql over it.
 begin;
 set local lock_timeout = '5s';

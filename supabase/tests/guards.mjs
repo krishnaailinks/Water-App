@@ -38,7 +38,7 @@ for (const scenario of (previous ? ['upgraded','fresh'] : ['fresh'])) {
     await run(c,sql(previous),'old schema')
     // Simulate a legacy permissive policy left in a deployed project.
     await c.exec('create policy legacy_access on public.products for all using (true) with check (true)')
-    const files=list(path+'migrations/').filter(n=>/^00(28|29|30|31|32|33|34|35|36|37)_.*[.]sql$/.test(n)).sort()
+    const files=list(path+'migrations/').filter(n=>/^00(28|29|30|31|32|33|34|35|36|37|38)_.*[.]sql$/.test(n)).sort()
     let before
     for(const n of files) {
       if (n.startsWith('0032_')) before = await seedLegacyData(c)
@@ -47,6 +47,22 @@ for (const scenario of (previous ? ['upgraded','fresh'] : ['fresh'])) {
         await c.exec(`drop policy products_owner_guard on public.products;
           create policy products_owner_read_only on public.products as restrictive
           for select to authenticated,anon using (public.is_owner())`)
+      }
+      if (n.startsWith('0038_')) {
+        // The deployed 0029 function could still be the obsolete constant.
+        // Simulate drift even though the earlier migrations just ran.
+        await c.exec(`
+          create or replace function public.is_approved() returns boolean language sql as $$select true$$;
+          create or replace function public.is_owner() returns boolean language sql as $$select true$$;
+          grant execute on function public.is_owner(), public.is_approved() to public;
+          revoke execute on function public.is_owner(), public.is_approved() from anon, authenticated;
+          drop trigger freeze_product_code on public.products;
+          create or replace function public.freeze_product_code() returns trigger language plpgsql
+            as $$begin new.updated_at := now(); return new; end;$$;
+          grant execute on function public.freeze_product_code() to public,anon,authenticated;
+        `)
+        assert.deepEqual((await c.query('select is_approved() as active, is_owner() as admin')).rows,
+          [{active:true,admin:true}])
       }
       await run(c,sql(path+'migrations/'+n),n)
       if (n.startsWith('0033_')) {
@@ -60,7 +76,7 @@ for (const scenario of (previous ? ['upgraded','fresh'] : ['fresh'])) {
           values ('UNAUTHORIZED','Test','domestic',0,0)`),e=>e.code==='42501')
         await c.exec('rollback')
       }
-      if (/^003[5-7]_/.test(n)) await run(c,sql(path+'migrations/'+n),n+' reapplication')
+      if (/^003[5-8]_/.test(n)) await run(c,sql(path+'migrations/'+n),n+' reapplication')
     }
     assert.deepEqual(await legacySnapshot(c),before.rows)
     const after=await preflight(c)
@@ -208,6 +224,7 @@ async function verify(c,scenario){
  assert.deepEqual(await get('select role,status,gst_number,address from profiles where id=$1',owner),[{role:'retailer',status:'approved',gst_number:'Tax',address:'A'}])
  assert.equal(await first('select status from profiles where id=$1',wholesaler),'pending')
  await get("update profiles set role='owner', status='approved', approved_at=now() where id=$1",owner)
+ await verifyAccountGuards({c,get,first,denied,asUser,owner,wholesaler})
  await verifyStorage({get,first,denied,asUser,owner,retailer,other,wholesaler})
  await c.exec("reset role; reset app.test_uid")
  const product=await first("insert into products(product_code,name,category,wholesale_price,retail_price) values('TEST','Test','domestic',1,2) returning id")
@@ -312,6 +329,52 @@ async function verify(c,scenario){
  assert.equal(await first(query,'TEST-1000'),null)
  assert.equal(await first(query,'TEST'),null)
  console.log(scenario,'all assertions passed')
+}
+
+async function verifyAccountGuards({c,get,first,denied,asUser,owner,wholesaler}) {
+  // Raw helper calls must check server-side status even if a client had a
+  // previously valid session. Changes here are confined to this transaction.
+  await c.exec('begin')
+  await get(`insert into products(product_code,name,category,wholesale_price,retail_price)
+    values ('GUARD','Guard','domestic',15,20)`)
+  const helpers='select is_approved() as active, is_owner() as admin'
+  const blocked=[{active:false,admin:false}]
+  const prices="select price::int from dealer_prices_view where product_code='GUARD'"
+  for (const role of ['anon','authenticated']) {
+    assert.equal(await first("select has_function_privilege($1,'public.freeze_product_code()','execute')",role),false)
+    for (const name of ['public.is_approved()', 'public.is_owner()']) {
+      assert.equal(await first("select has_function_privilege($1,$2,'execute')",role,name),true)
+    }
+  }
+  assert.equal(await first(`select exists(select from pg_proc p, lateral aclexplode(p.proacl) a
+    where p.oid in ('public.is_approved()'::regprocedure, 'public.is_owner()'::regprocedure)
+      and a.grantee=0 and a.privilege_type='EXECUTE')`),false)
+  await asUser(null)
+  assert.deepEqual(await get(helpers),blocked)
+  await asUser(owner)
+  assert.deepEqual(await get(helpers),[{active:true,admin:true}])
+  await get("select approve_dealer($1,'wholesaler')",wholesaler)
+  await asUser(wholesaler)
+  assert.deepEqual(await get(helpers),[{active:true,admin:false}])
+  assert.deepEqual(await get(prices),[{price:15}])
+  for (const status of ['suspended','rejected','pending']) {
+    await c.exec('reset role')
+    await get("update profiles set status=$1 where id in ($2,$3)",status,owner,wholesaler)
+    for (const id of [wholesaler,owner]) {
+      await asUser(id)
+      assert.deepEqual(await get(helpers),blocked)
+      assert.deepEqual(await get(prices),[])
+      assert.deepEqual(await get('select * from catalog_view'),[])
+      assert.deepEqual(await get('select * from products'),[])
+      for (const query of ['select dealer_counts()', "select resolve_unit_labels('GUARD')"]) {
+        await c.exec('savepoint restricted')
+        await denied(query)
+        await c.exec('rollback to restricted; release restricted')
+      }
+    }
+  }
+  await c.exec('rollback')
+  console.log('Approval checks, suspended and rejected account isolation and helper grants passed')
 }
 
 async function verifyStorage({get,first,denied,asUser,owner,retailer,other,wholesaler}) {
@@ -494,6 +557,12 @@ async function verifyStock({get,first,denied,asUser,owner,retailer,registration}
   const quantity = 'select stock_quantity from products where id=$1'
   const product = "insert into products(product_code,name,category,stock_quantity,in_stock,wholesale_price,retail_price) values($1,$2,'domestic',0,false,120,150) returning id"
   await asUser(owner)
+  // A purchase still locks an unlabelled product. A label alone locks
+  // a different product before the first purchase is registered.
+  const plain=await first(product,'PLAIN','Unlabelled')
+  assert.equal(await first("update products set product_code='CUSTOM' where id=$1 returning product_code",plain),'CUSTOM')
+  await first(registration,'CUSTOM',plain,owner,'Purchase')
+  await assert.rejects(()=>first("update products set product_code='LATER' where id=$1",plain),e=>e.code==='23514')
   const a = await first(product,'RO-A','Filter A')
   const b = await first(product,'RO-B','Filter B')
   const id = await request()
@@ -507,6 +576,7 @@ async function verifyStock({get,first,denied,asUser,owner,retailer,registration}
   await asUser(owner)
   const receipt = await first(sale,a,'RO-A',2,id)
   assert.deepEqual(receipt,{stock_quantity:2,first_code:'RO-A-001',last_code:'RO-A-002',labels:['RO-A-001','RO-A-002']})
+  await assert.rejects(()=>first("update products set product_code='NEW' where id=$1",a),e=>e.code==='23514')
   assert.deepEqual(await first(sale,a,'RO-A',2,id),receipt)
   await assert.rejects(()=>first(sale,a,'RO-A',3,id),e=>e.code==='22023')
   assert.equal(await first(quantity,a),2)

@@ -519,32 +519,22 @@ create trigger set_product_code
   before insert on public.products
   for each row execute function public.set_product_code();
 
+-- Keep old registrations readable even if the product never had a printed QR.
 create or replace function public.freeze_product_code()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql security definer set search_path = '' as $$
 begin
-  -- Codes stay editable until labels exist, because the owner product form
-  -- deliberately supports setting a custom code (see
-  -- SupabaseProductRepository.update). Once allocate_product_qr_labels has run
-  -- the code is on printed stickers and is a barcode that
-  -- lookup_product_by_barcode matches on in its fallback path, so from that
-  -- point a change makes the physical labels disagree with the row.
-  --
-  -- product_qr_labels keys on product_id, not product_code, so existing QR
-  -- scans keep resolving either way. It is the printed human-readable code and
-  -- the bare-code scan path that break.
-  if new.product_code is distinct from old.product_code
-     and exists (select 1 from public.product_qr_labels q
-                  where q.product_id = old.id)
-  then
-    raise exception
-      'product_code cannot change once QR labels are allocated (% -> %)',
-      old.product_code, new.product_code using errcode = '23514';
+  if new.product_code is distinct from old.product_code and (
+       exists (select from public.product_qr_labels where product_id=old.id)
+       or exists (select from public.unit_registrations where product_id=old.id
+                  or (product_id is null and upper(btrim(unit_id))=upper(old.product_code)))
+  ) then
+    raise exception 'product_code is locked after labels or purchases. Use Add new stock.' using errcode='23514';
   end if;
-
   new.updated_at := now();
   return new;
 end;
 $$;
+revoke all on function public.freeze_product_code() from public, anon, authenticated;
 
 drop trigger if exists freeze_product_code on public.products;
 create trigger freeze_product_code
@@ -1971,23 +1961,6 @@ create index if not exists qr_labels_serial_folded on public.product_qr_labels (
 create index if not exists qr_labels_by_number on public.product_qr_labels
   ((substring(qr_code from '-([0-9]{1,10})$')::bigint));
 create index if not exists registrations_serial_folded on public.unit_registrations (upper(btrim(unit_id)));
-
--- Keep old registrations readable even if the product never had a printed QR.
-create or replace function public.freeze_product_code()
-returns trigger language plpgsql security definer set search_path = '' as $$
-begin
-  if new.product_code is distinct from old.product_code and (
-       exists (select from public.product_qr_labels where product_id=old.id)
-       or exists (select from public.unit_registrations where product_id=old.id
-                  or (product_id is null and upper(btrim(unit_id))=upper(old.product_code)))
-  ) then
-    raise exception 'product_code is locked after labels or purchases. Use Add new stock.' using errcode='23514';
-  end if;
-  new.updated_at := now();
-  return new;
-end;
-$$;
-revoke all on function public.freeze_product_code() from public, anon, authenticated;
 
 create or replace function public.add_product_stock(
   p_product_id uuid, p_batch_code text, p_quantity int, p_request_id uuid
